@@ -1,0 +1,8 @@
+.DS_Store
+.idea/
+*.tsbuildinfo
+*.tgz
+coverage/
+dist/
+node_modules/
+.claude/settings.local.json

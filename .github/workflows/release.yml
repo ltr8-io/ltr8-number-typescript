@@ -1,0 +1,109 @@
+name: Release
+
+# Staging publishes nothing: npm holds the version, shown to nobody, until the owner approves it
+# under their second factor. Approval is the one permanent step, and no workflow can take it.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  # npm takes this job's OIDC token as the identity of the package's trusted publisher, so no npm
+  # token is stored here or anywhere.
+  id-token: write
+
+jobs:
+  stage:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The whole history: the tag's commit is looked for on main.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          # A cache is written by other runs, and nothing they wrote goes into a release.
+          package-manager-cache: false
+
+      # A tag is a name anyone with push access can give any commit: the version staged is the one
+      # package.json states, from a commit that came through main.
+      - name: Refuse a tag that is not the version, or whose commit is not on main
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME and package.json is version $version"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not a commit of main"
+            exit 1
+          fi
+
+      # `npm stage` is new in npm 11.15.0. This job installs no npm: it stages with the one its
+      # Node brings, which nothing here chooses. So an npm that cannot stage is refused before
+      # anything is built, where the last step would fail on a command that npm does not know.
+      - name: Refuse an npm that cannot stage
+        run: |
+          needed=11.15.0
+          found="$(npm --version)"
+          number='(0|[1-9][0-9]*)'
+          version="^$number\.$number\.$number(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$"
+          if ! [[ "$found" =~ $version ]]; then
+            echo "::error::npm --version printed '$found', which is no version"
+            exit 1
+          fi
+          major="${BASH_REMATCH[1]}" minor="${BASH_REMATCH[2]}" patch="${BASH_REMATCH[3]}"
+          prerelease="${BASH_REMATCH[4]}"
+          [[ "$needed" =~ $version ]]
+          if (( major != BASH_REMATCH[1] )); then
+            stages=$(( major > BASH_REMATCH[1] ))
+          elif (( minor != BASH_REMATCH[2] )); then
+            stages=$(( minor > BASH_REMATCH[2] ))
+          elif (( patch != BASH_REMATCH[3] )); then
+            stages=$(( patch > BASH_REMATCH[3] ))
+          else
+            # A prerelease precedes its release, so one of the version needed is before it.
+            stages=$(( ${#prerelease} == 0 ))
+          fi
+          if (( stages == 0 )); then
+            echo "::error::npm is $found, and npm stage needs npm $needed or later"
+            exit 1
+          fi
+          echo "npm $found can stage: npm stage needs npm $needed or later"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Format
+        run: npm run format:check
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Package
+        run: npm run check:package
+
+      - name: Smoke test the packed archive
+        run: npm run smoke
+
+      # --access is stated because a scoped package is otherwise private, and --provenance so that
+      # a version staged without its statement fails here and not after it is approved. A
+      # prerelease is staged under `next`: approved under `latest`, it is what a bare install gets.
+      # The log level is the one at which npm says why it refused a trusted publisher.
+      - name: Stage the version on npm
+        run: |
+          tag=latest
+          case "$(node -p "require('./package.json').version")" in *-*) tag=next ;; esac
+          npm stage publish --access public --provenance --tag "$tag" --loglevel verbose

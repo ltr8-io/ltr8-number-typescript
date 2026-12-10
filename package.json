@@ -1,0 +1,78 @@
+{
+  "name": "@ltr8/number",
+  "version": "1.0.0-rc.0",
+  "type": "module",
+  "sideEffects": false,
+  "license": "Apache-2.0",
+  "author": {
+    "name": "David Ryan",
+    "email": "oobles@users.noreply.github.com",
+    "url": "https://litterat.io/"
+  },
+  "description": "Reads a number's text in full to its exact value: RFC 8259's number, and forms other standards define. Zero dependencies.",
+  "keywords": [
+    "number",
+    "rfc8259",
+    "json",
+    "parser"
+  ],
+  "homepage": "https://github.com/ltr8-io/ltr8-number-typescript#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ltr8-io/ltr8-number-typescript.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ltr8-io/ltr8-number/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "NOTICE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p test/tsconfig.json",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build": "tsup",
+    "prepack": "npm run build",
+    "check:package": "publint && attw --pack . --profile node16",
+    "smoke": "./scripts/smoke.sh"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.4.0",
+    "eslint": "10.9.1",
+    "prettier": "3.9.6",
+    "publint": "^0.3.24",
+    "tsup": "8.5.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.68.0",
+    "vitest": "4.1.11"
+  }
+}
