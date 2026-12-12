@@ -1,13 +1,17 @@
 import type { Decimal } from './decimal.js';
 import type { NumberConstraint } from './errors.js';
 import {
+  basedRemainder,
+  compareBased,
   compareExact,
   compareWritten,
+  decimalOf,
   exactOf,
   leadingPlace,
   remainder,
   signOf,
   writtenOf,
+  type Based,
   type Exact,
   type Written,
 } from './exact.js';
@@ -260,6 +264,28 @@ function isMultiple(value: Written, step: Step): boolean {
   return (rest * powerOfTenModulo(needed, step.unscaled)) % step.unscaled === 0n;
 }
 
+/** The greatest power of ten a step is multiplied out by, to divide a based integer. */
+const MOST_PLACES = 1000n;
+
+/** Whether a based integer, which is not zero, is an integer multiple of the step. */
+function isBasedMultiple(value: Based, step: Step): boolean {
+  if (step.exponent <= 0n) {
+    const places = -step.exponent;
+    const needed = places < step.twosFives ? places : step.twosFives;
+    const rest = basedRemainder(value, step.unscaled);
+    return (rest * powerOfTenModulo(needed, step.unscaled)) % step.unscaled === 0n;
+  }
+  if (step.exponent <= MOST_PLACES) {
+    return basedRemainder(value, step.unscaled * 10n ** step.exponent) === 0n;
+  }
+  // A multiple of a power of ten is one of that power of two, which its last bits tell.
+  let zeros = 0;
+  while (value.digits.charCodeAt(value.digits.length - 1 - zeros) === 0x30) {
+    zeros += 1;
+  }
+  return BigInt((zeros + 1) * value.bits) > step.exponent && isMultiple(decimalOf(value), step);
+}
+
 /** Ten to the power `exponent`, which is not negative, modulo `modulus`, by squaring. */
 function powerOfTenModulo(exponent: bigint, modulus: bigint): bigint {
   let result = 1n % modulus;
@@ -379,23 +405,47 @@ export function judge(
   constraints: Constraints | undefined,
   value: Written,
 ): NumberConstraint | undefined {
+  return judgeBy(
+    constraints,
+    (bound) => compareWritten(value, bound),
+    (step) => isMultiple(value, step),
+  );
+}
+
+/** The first constraint a based integer, which is not zero, breaks, as {@link judge} answers it. */
+export function judgeBased(
+  constraints: Constraints | undefined,
+  value: Based,
+): NumberConstraint | undefined {
+  return judgeBy(
+    constraints,
+    (bound) => compareBased(value, bound),
+    (step) => isBasedMultiple(value, step),
+  );
+}
+
+function judgeBy(
+  constraints: Constraints | undefined,
+  compare: (bound: Written) => number,
+  isMultipleOf: (step: Step) => boolean,
+): NumberConstraint | undefined {
   if (constraints === undefined) {
     return undefined;
   }
   const { lower, upper, step } = constraints;
   if (lower !== undefined) {
-    const order = compareWritten(value, lower);
+    const order = compare(lower);
     if (constraints.lowerConstraint === 'EXCLUSIVE_MIN' ? order <= 0 : order < 0) {
       return constraints.lowerConstraint;
     }
   }
   if (upper !== undefined) {
-    const order = compareWritten(value, upper);
+    const order = compare(upper);
     if (constraints.upperConstraint === 'EXCLUSIVE_MAX' ? order >= 0 : order > 0) {
       return constraints.upperConstraint;
     }
   }
-  return step !== undefined && !isMultiple(value, step) ? 'MULTIPLE_OF' : undefined;
+  return step !== undefined && !isMultipleOf(step) ? 'MULTIPLE_OF' : undefined;
 }
 
 /**

@@ -39,12 +39,23 @@ export interface Format {
   /** The options a case of the format may set. */
   readonly options: readonly string[];
   /**
+   * Those of {@link options} that limit a length and have a default, which an option left out then
+   * holds: each an integer of 1 or more, or {@link UNLIMITED}. A case that gives one 0 or below
+   * refuses the options.
+   */
+  readonly limits?: readonly string[];
+  /**
    * The reasons a refusal of the format's text may state, each with whether it names a
    * position: `true` where a case states `index`, `false` where it states none.
    */
   readonly reasons: Readonly<Record<string, boolean>>;
-  /** The constraints a refusal of a value read may name: options, and rules no option sets. */
+  /** The constraints a refusal may name: options, and rules no option sets. */
   readonly constraints: readonly string[];
+  /**
+   * Those of {@link constraints} that are on the text, which is refused for one whether or not it is
+   * of the format. No value is judged by one ({@link asksJudgement}).
+   */
+  readonly textConstraints?: readonly string[];
   /** Whether an accepted case holds the text written for the value read. */
   readonly writes: boolean;
   /**
@@ -82,6 +93,45 @@ export interface HubCase {
   readonly refused?: Refusal;
   readonly accepted?: Json;
   readonly written?: string;
+}
+
+/** What a case gives a limit that has a default to set no limit. */
+export const UNLIMITED = 'unlimited';
+
+/**
+ * The limit a case gives `option`, one of its format's {@link Format.limits}: the integer,
+ * `Infinity` for no limit, or `undefined` where the case leaves the default.
+ */
+export function limitOf(c: HubCase, option: string): number | undefined {
+  const given = c.options?.[option];
+  if (given === undefined || typeof given === 'number') return given;
+  if (given === UNLIMITED) return Number.POSITIVE_INFINITY;
+  throw new TypeError(`the option ${option} is no limit of a length`);
+}
+
+/**
+ * Whether the judgement of a value by the options is asked of a case that states a text: of one
+ * accepted, and of one refused for a constraint on the value it reads to.
+ */
+export function asksJudgement(c: HubCase, format: Format): boolean {
+  if (c.refused === undefined) return c.accepted !== undefined;
+  const { constraint } = c.refused;
+  return constraint !== undefined && format.textConstraints?.includes(constraint) !== true;
+}
+
+/**
+ * The case as the read that answers the value the judgement is asked of is made from it: with every
+ * option taken away that names a constraint of the format, a limit that has a default by
+ * {@link UNLIMITED}, since leaving it out would leave the default.
+ */
+export function withoutConstraints(c: HubCase, format: Format): HubCase {
+  const kept = Object.entries(c.options ?? {}).filter(
+    ([option]) => !format.constraints.includes(option),
+  );
+  const lifted = (format.limits ?? [])
+    .filter((option) => format.constraints.includes(option))
+    .map((option): [string, Json] => [option, UNLIMITED]);
+  return { ...c, options: Object.fromEntries([...kept, ...lifted]) };
 }
 
 /** What a case asks that a port may be unable to be asked, the first of the contract's two. */
@@ -421,6 +471,16 @@ function readCase(
     for (const option of Object.keys(options)) {
       if (!format.options.includes(option)) {
         return `its option ${option} is not one the README lists for ${formatName}`;
+      }
+    }
+    for (const option of format.limits ?? []) {
+      const limit = options[option];
+      if (limit === undefined || limit === UNLIMITED) continue;
+      if (typeof limit !== 'number') {
+        return `its option ${option} is neither an integer nor "${UNLIMITED}"`;
+      }
+      if (limit < 1 && !(isObject(raw.refused) && raw.refused.options === true)) {
+        return `its option ${option} is ${String(limit)}, and the case does not refuse the options`;
       }
     }
   }
@@ -1171,6 +1231,26 @@ export function judgeRead<V, R extends object = object>(
     }
   }
   return out;
+}
+
+/**
+ * Holds a library to a case that refuses the options: each entry point that makes something of
+ * them, by the name a difference states it under, throws what `isRefusal` says is the library's
+ * refusal of options.
+ */
+export function judgeOptions(
+  c: HubCase,
+  making: Readonly<Record<string, () => unknown>>,
+  isRefusal: (thrown: unknown) => boolean,
+): string[] {
+  if (c.refused?.options !== true) return ['the case does not refuse the options'];
+  return Object.entries(making).flatMap(([name, make]) => {
+    const made = outcomeOf(make);
+    if ('value' in made) return [`${name} made one, expected ${refusalText(c.refused ?? {})}`];
+    return isRefusal(made.thrown)
+      ? []
+      : [`${name} threw ${describeThrown(made.thrown)}, expected ${refusalText(c.refused ?? {})}`];
+  });
 }
 
 /**

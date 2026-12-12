@@ -1,5 +1,13 @@
-import { NumberSyntaxError, type NumberSyntaxReason, type NumberSyntaxRefusal } from './errors.js';
+import {
+  NumberConstraintError,
+  NumberSyntaxError,
+  type NumberConstraintRefusal,
+  type NumberRefusal,
+  type NumberSyntaxReason,
+  type NumberSyntaxRefusal,
+} from './errors.js';
 import type { ComplexForm, HexFloatForm, NumberForm, RationalForm } from './forms.js';
+import { DEFAULT_MAX_TEXT_LENGTH, isLongerThan } from './length.js';
 import {
   binary32,
   complex,
@@ -17,8 +25,8 @@ import {
 import { hexFloatFormToNumber, numberFormToNumber } from './values.js';
 
 /**
- * The switches of a number grammar. Each is off unless given as `true`, and each adds texts to
- * what the grammar reads and takes none away:
+ * The options of a number grammar: five switches and a limit. Each switch is off unless given as
+ * `true`, and each adds texts to what the grammar reads and takes none away:
  *
  * - `allowPlusSign`: a number may open with `+`. An exponent's sign, and the sign between a
  *   complex number's two parts, may be `+` whatever this is.
@@ -29,6 +37,11 @@ import { hexFloatFormToNumber, numberFormToNumber } from './values.js';
  *   radix.
  * - `allowSpecialValues`: `.nan`, `.inf` and `.infinity` are numbers, an infinity with a sign
  *   or without one.
+ *
+ * `maxTextLength` is the most characters a text may have, each a code point, its sign, point,
+ * separators, prefix and letters among them: an integer of 1 or more, 128 unless given, or
+ * `Infinity` for no limit. It is the library's own and no standard's, and every read but a scan
+ * holds it.
  */
 export interface NumberGrammarOptions {
   readonly allowPlusSign?: boolean;
@@ -36,10 +49,11 @@ export interface NumberGrammarOptions {
   readonly allowSeparators?: boolean;
   readonly allowRadixPrefixes?: boolean;
   readonly allowSpecialValues?: boolean;
+  readonly maxTextLength?: number;
 }
 
 /**
- * A number grammar: its switches, and the entry points that read a text against it. There are
+ * A number grammar: its options, and the entry points that read a text against it. There are
  * four forms, each read only through its own entry points: `number`, which is one of four
  * alternatives no two of which match one text, and beside it a hex float, a rational and a
  * complex number, none of which `parse` reads. A fifth read, `binary32`, takes a `number` or a
@@ -49,22 +63,30 @@ export interface NumberGrammarOptions {
  * match in full is refused, never read as the number it begins with. `scan`, `tryScan` and
  * `scanRefusal` alone read a `number` out of a larger text.
  *
- * - `parse...` answers the form, or throws a {@link NumberSyntaxError} whose reason is
- *   `CHARACTER` or `END` and whose index is the first character no text of the form continues
- *   with. It throws a `TypeError` for an argument that is not a string.
+ * - `parse...` answers the form. It throws a {@link NumberConstraintError} whose constraint is
+ *   `MAX_TEXT_LENGTH` for a text longer than `maxTextLength`, judged before any character is read,
+ *   so whether or not the text is of the form. Any other it refuses with a
+ *   {@link NumberSyntaxError} whose reason is `CHARACTER` or `END` and whose index is the first
+ *   character no text of the form continues with. It throws a `TypeError` for an argument that is
+ *   not a string.
  * - `tryParse...` answers the form, or `undefined`. It throws nothing: an argument that is not a
  *   string is refused as any other.
  * - `is...` answers whether the text is of the form, and throws nothing.
  * - `...Refusal` answers why and where its `parse...` would refuse the text, as data and without
- *   an error made: the reason and the index the {@link NumberSyntaxError} states, frozen, or
- *   `undefined` where the `parse...` would answer a form. No form is made. It is named as its
+ *   an error made: the constraint the {@link NumberConstraintError} states, or the reason and the
+ *   index the {@link NumberSyntaxError} does, frozen, or `undefined` where the `parse...` would
+ *   answer a form. `'constraint' in refusal` tells a text past the limit, which may be of the
+ *   form, from one that is not. No form is made. It is named as its
  *   `parse...` is, less the `parse`: `refusal` beside `parse`, `rationalRefusal` beside
  *   `parseRational`. It throws a `TypeError` for an argument that is not a string.
+ *
+ * A scan has no limit: it makes nothing, and its answer is where the number ends. It tells whether
+ * a text past the limit has a number's form: `tryScan(text) === text.length`.
  *
  * It is frozen, holds no state, and its entry points may be called apart from it.
  */
 export interface NumberGrammar {
-  /** The five switches as decided, each `true` or `false`. */
+  /** The switches as decided, each `true` or `false`, and the limit, `Infinity` where none is set. */
   readonly options: Readonly<Required<NumberGrammarOptions>>;
 
   /** The `number` that `text` is in full, as its form. */
@@ -74,11 +96,12 @@ export interface NumberGrammar {
   /** Whether `text` is a `number` in full. */
   readonly isValid: (text: string) => boolean;
   /** Why and where {@link parse} would refuse `text`, or `undefined` where it would not. */
-  readonly refusal: (text: string) => NumberSyntaxRefusal | undefined;
+  readonly refusal: (text: string) => NumberRefusal | undefined;
 
   /**
    * Where the `number` that opens `text` at `from` ends, for a tokenizer reading one out of a
-   * larger text: the index after it, whose character, or the end, continues no `number`. `from`
+   * larger text: the index after it, whose character, or the end, continues no `number`. It is
+   * never refused for `maxTextLength`. `from`
    * is 0 unless given, and the index answered counts from the start of `text`, as `from` does.
    *
    * It commits as `parse` does and never gives back a point or an exponent it took: `12,` ends
@@ -114,7 +137,7 @@ export interface NumberGrammar {
   /** Whether `text` is a `hex-float` in full. */
   readonly isHexFloat: (text: string) => boolean;
   /** Why and where {@link parseHexFloat} would refuse `text`, or `undefined` where it would not. */
-  readonly hexFloatRefusal: (text: string) => NumberSyntaxRefusal | undefined;
+  readonly hexFloatRefusal: (text: string) => NumberRefusal | undefined;
 
   /**
    * The binary32 nearest the value `text` names in full, a `number` or a `hex-float`, as the
@@ -137,7 +160,7 @@ export interface NumberGrammar {
    * Why and where {@link parseBinary32} would refuse `text`, or `undefined` where it would not:
    * at the end of the longer prefix that a `number` or a `hex-float` begins with.
    */
-  readonly binary32Refusal: (text: string) => NumberSyntaxRefusal | undefined;
+  readonly binary32Refusal: (text: string) => NumberRefusal | undefined;
 
   /** The `rational` that `text` is in full, as its form. */
   readonly parseRational: (text: string) => RationalForm;
@@ -146,7 +169,7 @@ export interface NumberGrammar {
   /** Whether `text` is a `rational` in full. */
   readonly isRational: (text: string) => boolean;
   /** Why and where {@link parseRational} would refuse `text`, or `undefined` where it would not. */
-  readonly rationalRefusal: (text: string) => NumberSyntaxRefusal | undefined;
+  readonly rationalRefusal: (text: string) => NumberRefusal | undefined;
 
   /** The `complex` that `text` is in full, as its form. */
   readonly parseComplex: (text: string) => ComplexForm;
@@ -155,7 +178,7 @@ export interface NumberGrammar {
   /** Whether `text` is a `complex` in full. */
   readonly isComplex: (text: string) => boolean;
   /** Why and where {@link parseComplex} would refuse `text`, or `undefined` where it would not. */
-  readonly complexRefusal: (text: string) => NumberSyntaxRefusal | undefined;
+  readonly complexRefusal: (text: string) => NumberRefusal | undefined;
 }
 
 const SWITCHES = [
@@ -166,31 +189,46 @@ const SWITCHES = [
   'allowSpecialValues',
 ] as const;
 
-/** Each switch as given, or off; no combination of them is refused. */
-function decided(options: NumberGrammarOptions): Switches {
+/** The switches and the limit a grammar reads by. */
+export interface Settings extends Switches {
+  readonly maxTextLength: number;
+}
+
+/** Each switch as given, or off, no combination of them being refused, and the limit. */
+function decided(options: NumberGrammarOptions): Settings {
   const given: unknown = options;
   if (typeof given !== 'object' || given === null) {
     throw new TypeError('options must be an object');
   }
-  const switches = {
+  const length: unknown = options.maxTextLength;
+  const limit = length === undefined ? DEFAULT_MAX_TEXT_LENGTH : length;
+  if (typeof limit !== 'number') {
+    throw new TypeError('maxTextLength must be a number');
+  }
+  if (limit !== Number.POSITIVE_INFINITY && !(Number.isInteger(limit) && limit >= 1)) {
+    throw new RangeError('maxTextLength must be an integer of 1 or more, or Infinity');
+  }
+  const settings = {
     allowPlusSign: false,
     allowLeadingPoint: false,
     allowSeparators: false,
     allowRadixPrefixes: false,
     allowSpecialValues: false,
+    maxTextLength: limit,
   };
   for (const name of SWITCHES) {
     const allow: unknown = options[name];
     if (allow !== undefined && typeof allow !== 'boolean') {
       throw new TypeError(`${name} must be a boolean`);
     }
-    switches[name] = allow === true;
+    settings[name] = allow === true;
   }
-  return Object.freeze(switches);
+  return Object.freeze(settings);
 }
 
 /**
- * Makes the grammar of the switches given, every other being off. In ABNF (RFC 5234), except
+ * Makes the grammar of the switches given, every other being off, which reads a text of at most
+ * `maxTextLength` characters. In ABNF (RFC 5234), except
  * that a quoted string matches its exact characters and not either case: the radix prefixes and
  * the special values are lower case only, and `e`/`E` and `p`/`P` are each written out. A rule
  * marked with a switch is absent where the switch is off.
@@ -239,15 +277,18 @@ function decided(options: NumberGrammarOptions): Switches {
  * special values are those of YAML's core schema, in lower case only, with `.infinity` beside
  * `.inf`.
  *
- * @throws TypeError if `options` is not an object, or a switch is given and is not a boolean
+ * @throws RangeError if `maxTextLength` is given and is neither an integer of 1 or more nor
+ *   `Infinity`
+ * @throws TypeError if `options` is not an object, a switch is given and is not a boolean, or
+ *   `maxTextLength` is given and is not a number
  */
 export function numberGrammar(options: NumberGrammarOptions = {}): NumberGrammar {
-  const switches = decided(options);
-  const numbers = entryPoints(number, numberForm, switches);
-  const hexFloats = entryPoints(hexFloat, hexFloatForm, switches);
-  const rationals = entryPoints(rational, rationalForm, switches);
-  const complexes = entryPoints(complex, complexForm, switches);
-  const binary32s = entryPoints(binary32, binary32Value, switches);
+  const settings = decided(options);
+  const numbers = entryPoints(number, numberForm, settings);
+  const hexFloats = entryPoints(hexFloat, hexFloatForm, settings);
+  const rationals = entryPoints(rational, rationalForm, settings);
+  const complexes = entryPoints(complex, complexForm, settings);
+  const binary32s = entryPoints(binary32, binary32Value, settings);
   /** The end of the `number` at `from`, or the complement of the index it is refused at. */
   const scanned = (text: string, from: number): number => {
     if (typeof text !== 'string') {
@@ -259,10 +300,10 @@ export function numberGrammar(options: NumberGrammarOptions = {}): NumberGrammar
     if (from < 0 || from > text.length) {
       throw new RangeError('from must be within the text');
     }
-    return number(text, from, switches);
+    return number(text, from, settings);
   };
   const grammar: NumberGrammar = Object.freeze({
-    options: switches,
+    options: settings,
     parse: numbers.parse,
     tryParse: numbers.tryParse,
     isValid: numbers.is,
@@ -278,7 +319,7 @@ export function numberGrammar(options: NumberGrammarOptions = {}): NumberGrammar
       if (typeof text !== 'string' || !Number.isInteger(from) || from < 0 || from > text.length) {
         return undefined;
       }
-      const end = number(text, from, switches);
+      const end = number(text, from, settings);
       return end < 0 ? undefined : end;
     },
     scanRefusal: (text: string, from = 0): NumberSyntaxRefusal | undefined => {
@@ -302,16 +343,16 @@ export function numberGrammar(options: NumberGrammarOptions = {}): NumberGrammar
     isComplex: complexes.is,
     complexRefusal: complexes.refusal,
   });
-  SWITCHES_OF.set(grammar, switches);
+  SETTINGS_OF.set(grammar, settings);
   return grammar;
 }
 
-/** The switches of each grammar made here, which a parser reads by and no other object has. */
-const SWITCHES_OF = new WeakMap<object, Switches>();
+/** The settings of each grammar made here, which a parser reads by and no other object has. */
+const SETTINGS_OF = new WeakMap<object, Settings>();
 
-/** The switches of a grammar {@link numberGrammar} made, or `undefined` for any other value. */
-export function switchesOf(grammar: unknown): Switches | undefined {
-  return typeof grammar === 'object' && grammar !== null ? SWITCHES_OF.get(grammar) : undefined;
+/** The settings of a grammar {@link numberGrammar} made, or `undefined` for any other value. */
+export function settingsOf(grammar: unknown): Settings | undefined {
+  return typeof grammar === 'object' && grammar !== null ? SETTINGS_OF.get(grammar) : undefined;
 }
 
 /**
@@ -336,37 +377,49 @@ function refusedAt(index: number, text: string): NumberSyntaxRefusal {
   return Object.freeze({ reason: reasonAt(index, text), index });
 }
 
+/** The refusal of a text past the limit. */
+const TOO_LONG: NumberConstraintRefusal = Object.freeze({ constraint: 'MAX_TEXT_LENGTH' });
+
 /** The four entry points of one form: its rule, and what takes apart a text the rule read. */
 function entryPoints<F>(
   rule: (text: string, at: number, switches: Switches) => number,
   form: (text: string, switches: Switches) => F,
-  switches: Switches,
+  settings: Settings,
 ): {
   readonly parse: (text: string) => F;
   readonly tryParse: (text: string) => F | undefined;
   readonly is: (text: string) => boolean;
-  readonly refusal: (text: string) => NumberSyntaxRefusal | undefined;
+  readonly refusal: (text: string) => NumberRefusal | undefined;
 } {
+  const limit = settings.maxTextLength;
   const is = (text: string): boolean =>
-    typeof text === 'string' && refusal(rule(text, 0, switches), text) === MATCH;
+    typeof text === 'string' &&
+    !isLongerThan(text, limit) &&
+    refusal(rule(text, 0, settings), text) === MATCH;
   return {
     parse: (text) => {
       if (typeof text !== 'string') {
         throw new TypeError('text must be a string');
       }
-      const index = refusal(rule(text, 0, switches), text);
+      if (isLongerThan(text, limit)) {
+        throw new NumberConstraintError('MAX_TEXT_LENGTH', text, limit);
+      }
+      const index = refusal(rule(text, 0, settings), text);
       if (index !== MATCH) {
         throw new NumberSyntaxError(reasonAt(index, text), index, text);
       }
-      return form(text, switches);
+      return form(text, settings);
     },
-    tryParse: (text) => (is(text) ? form(text, switches) : undefined),
+    tryParse: (text) => (is(text) ? form(text, settings) : undefined),
     is,
     refusal: (text) => {
       if (typeof text !== 'string') {
         throw new TypeError('text must be a string');
       }
-      const index = refusal(rule(text, 0, switches), text);
+      if (isLongerThan(text, limit)) {
+        return TOO_LONG;
+      }
+      const index = refusal(rule(text, 0, settings), text);
       return index === MATCH ? undefined : refusedAt(index, text);
     },
   };
@@ -375,6 +428,7 @@ function entryPoints<F>(
 /**
  * The grammar with every switch off, whose `number` is exactly that of JSON, RFC 8259 section 6:
  * an optional minus, an integer part with no leading zero, an optional fraction of at least one
- * digit, and an optional exponent of at least one digit.
+ * digit, and an optional exponent of at least one digit. Its texts have at most 128 characters, the
+ * default, which RFC 8259 does not say; `numberGrammar({ maxTextLength })` makes one of another limit.
  */
 export const JSON_NUMBER_GRAMMAR: NumberGrammar = numberGrammar();

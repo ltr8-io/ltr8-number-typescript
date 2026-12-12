@@ -186,6 +186,7 @@ describe('numberGrammar', () => {
       allowSeparators: false,
       allowRadixPrefixes: false,
       allowSpecialValues: false,
+      maxTextLength: 128,
     };
     expect(numberGrammar().options).toStrictEqual(off);
     expect(numberGrammar({}).options).toStrictEqual(off);
@@ -199,6 +200,7 @@ describe('numberGrammar', () => {
       allowSeparators: true,
       allowRadixPrefixes: false,
       allowSpecialValues: false,
+      maxTextLength: 128,
     });
   });
 

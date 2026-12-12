@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   complexFormToComplex,
   hexFloatFormToNumber,
-  JSON_NUMBER_GRAMMAR,
   NumberConstraintError,
   numberFormToBigInt,
   numberFormToDecimal,
@@ -14,6 +13,7 @@ import {
   type Decimal,
   type NumberParserOptions,
 } from '../src/index.js';
+import { JSON_ANY_LENGTH } from './grammars.js';
 
 /**
  * A numeral longer than the host holds as a `bigint`. Where that length is differs by engine,
@@ -31,6 +31,7 @@ const GRAMMAR = numberGrammar({
   allowRadixPrefixes: true,
   allowSeparators: true,
   allowSpecialValues: true,
+  maxTextLength: Infinity,
 });
 
 const HOSTS = [
@@ -257,22 +258,28 @@ describe('an integer longer than the host holds', () => {
     expect(p.bigIntRefusal(`${'9'.repeat(LONG)}.0`)).toStrictEqual(RANGE);
   });
 
-  it.each(HOSTS)('is judged by a bound first where it is decimal, on %s', (_, error) => {
+  it.each(HOSTS)('is judged first by the bound it breaks, as an integer, on %s', (_, error) => {
     holdNoLong(error);
-    const p = parser({ max: dec(10n) });
-    expect(p.bigIntRefusal('9'.repeat(LONG))).toStrictEqual({ constraint: 'MAX' });
-    expect(p.decimalRefusal('9'.repeat(LONG))).toStrictEqual({ constraint: 'MAX' });
-    expect(p.decimalRefusal(`99.${'9'.repeat(LONG)}`)).toStrictEqual({ constraint: 'MAX' });
-    expect(p.bigIntRefusal(`0x${'f'.repeat(LONG)}`)).toStrictEqual(RANGE);
+    const above = parser({ max: dec(10n) });
+    const below = parser({ min: dec(-10n) });
+    for (const [, text] of LONG_INTEGERS) {
+      const negative = text.startsWith('-');
+      expect(above.bigIntRefusal(text)).toStrictEqual(negative ? RANGE : { constraint: 'MAX' });
+      expect(below.bigIntRefusal(text)).toStrictEqual(negative ? { constraint: 'MIN' } : RANGE);
+      // A decimal's digits are no value the host holds, whatever the bounds.
+      expect(above.decimalRefusal(text)).toStrictEqual(RANGE);
+      expect(below.decimalRefusal(text)).toStrictEqual(RANGE);
+    }
+    expect(above.decimalRefusal(`99.${'9'.repeat(LONG)}`)).toStrictEqual(RANGE);
   });
 
   it.each(HOSTS)('is a RangeError of the library to a function of a form, on %s', (_, error) => {
     const long = '9'.repeat(LONG);
     holdNoLong(error);
     const refused = new RangeError('the integer is longer than this host holds');
-    const integer = JSON_NUMBER_GRAMMAR.parse(long);
+    const integer = JSON_ANY_LENGTH.parse(long);
     const based = GRAMMAR.parse(`0x${'f'.repeat(LONG)}`);
-    const float = JSON_NUMBER_GRAMMAR.parse(`0.${long}`);
+    const float = JSON_ANY_LENGTH.parse(`0.${long}`);
     if (integer.kind !== 'INTEGER' || based.kind !== 'BASED_INTEGER' || float.kind !== 'FLOAT') {
       throw new Error('the forms are not those the test asks of');
     }
@@ -280,12 +287,10 @@ describe('an integer longer than the host holds', () => {
     expect(() => numberFormToBigInt(based)).toThrow(refused);
     expect(() => numberFormToDecimal(float)).toThrow(refused);
     for (const text of [`${long}/7`, `7/${long}`]) {
-      expect(() => rationalFormToRational(JSON_NUMBER_GRAMMAR.parseRational(text))).toThrow(
-        refused,
-      );
+      expect(() => rationalFormToRational(JSON_ANY_LENGTH.parseRational(text))).toThrow(refused);
     }
     for (const text of [`${long}+1i`, `1+0.${long}i`]) {
-      expect(() => complexFormToComplex(JSON_NUMBER_GRAMMAR.parseComplex(text))).toThrow(refused);
+      expect(() => complexFormToComplex(JSON_ANY_LENGTH.parseComplex(text))).toThrow(refused);
     }
   });
 });

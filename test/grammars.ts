@@ -1,12 +1,20 @@
 import { numberGrammar, type NumberGrammar } from '../src/index.js';
 
-/** The grammar with every switch on, which the library does not name: the tests' oracle reads it. */
+/** JSON's grammar with no limit on a text's length, for a test of long texts and large exponents. */
+export const JSON_ANY_LENGTH: NumberGrammar = numberGrammar({ maxTextLength: Infinity });
+
+/**
+ * The grammar with every switch on, which the library does not name: the tests' oracle reads it.
+ * It has no limit on a text's length, as {@link grammarOf}'s have none: length.test.ts is the
+ * limit's.
+ */
 export const ALL_ON: NumberGrammar = numberGrammar({
   allowPlusSign: true,
   allowLeadingPoint: true,
   allowSeparators: true,
   allowRadixPrefixes: true,
   allowSpecialValues: true,
+  maxTextLength: Infinity,
 });
 
 /** The five switches, in the order of the bits of {@link grammarOf}'s mask. */
@@ -28,6 +36,7 @@ export function grammarOf(mask: number): NumberGrammar {
     allowSeparators: (mask & 4) !== 0,
     allowRadixPrefixes: (mask & 8) !== 0,
     allowSpecialValues: (mask & 16) !== 0,
+    maxTextLength: Infinity,
   });
 }
 

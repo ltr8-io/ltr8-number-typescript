@@ -1,5 +1,5 @@
 import type { Decimal } from './decimal.js';
-import { written, type Written } from './exact.js';
+import { prefixed, written, type Based, type Written } from './exact.js';
 import type {
   BasedIntegerForm,
   ExponentPart,
@@ -116,28 +116,35 @@ export function integerMagnitude(
   form: IntegerForm | BasedIntegerForm,
   reach?: Reach,
 ): bigint | undefined {
-  // A form may come from code that is not typed, so the kinds the type excludes are refused.
-  const kind: string = form.kind;
   if (form.kind === 'INTEGER') {
     const digits = significant(plainDigits(form.digits, 10));
     return reach !== undefined && digits.length > reach.digits ? undefined : integerOf(digits);
   }
+  const { digits, bits } = basedDigits(form);
+  return reach !== undefined && (digits.length - 1) * bits >= reach.bits
+    ? undefined
+    : integerOf(prefixed(digits, bits));
+}
+
+/** The digits of a based integer form, its separators and the zeros that open it left out. */
+export function basedDigits(form: BasedIntegerForm): Based {
+  // A form may come from code that is not typed, so the kinds the type excludes are refused.
+  const kind: string = form.kind;
   if (kind !== 'BASED_INTEGER') {
     throw new TypeError('not an integer form or a based integer form');
   }
-  const based = (radix: 2 | 8 | 16, bits: number, prefix: string): bigint | undefined => {
-    const digits = significant(plainDigits(form.digits, radix));
-    return reach !== undefined && (digits.length - 1) * bits >= reach.bits
-      ? undefined
-      : integerOf(prefix + digits);
-  };
+  const based = (radix: 2 | 8 | 16, bits: 1 | 3 | 4): Based => ({
+    negative: form.sign === 'MINUS',
+    digits: significant(plainDigits(form.digits, radix)),
+    bits,
+  });
   switch (form.radix) {
     case 'HEX':
-      return based(16, 4, '0x');
+      return based(16, 4);
     case 'OCTAL':
-      return based(8, 3, '0o');
+      return based(8, 3);
     case 'BINARY':
-      return based(2, 1, '0b');
+      return based(2, 1);
     default:
       throw new TypeError('a based integer form of no radix');
   }
