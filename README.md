@@ -13,7 +13,90 @@ It is the TypeScript port of the ltr8-number project, one library in several lan
 is [ltr8-io/ltr8-number](https://github.com/ltr8-io/ltr8-number). The documentation of the ltr8
 libraries is published at https://ltr8.io.
 
-The repository holds the build and no implementation yet, and nothing is released.
+Nothing is released yet.
+
+## Use
+
+```ts
+import {
+  compareDecimals,
+  decimalText,
+  JSON_NUMBER_GRAMMAR,
+  numberFormToNumber,
+  numberGrammar,
+  numberParser,
+} from '@ltr8/number';
+
+const json = numberParser({ grammar: JSON_NUMBER_GRAMMAR });
+json.parseNumber('0.1'); // 0.1, the nearest binary64
+json.parseBigInt('123456789012345678901234567890'); // 123456789012345678901234567890n
+json.parseDecimal('0.10'); // { unscaled: 10n, exponent: -2 }
+json.tryParseSafeInteger('9007199254740993'); // undefined: no number holds it exactly
+json.numberRefusal('01'); // { reason: 'CHARACTER', index: 1 }
+decimalText(json.parseDecimal('0.10')); // '0.10'
+compareDecimals(json.parseDecimal('1.0'), json.parseDecimal('1')); // 0
+```
+
+A parser's five reads are `parseSafeInteger`, `parseInt64`, `parseNumber`, `parseBigInt` and
+`parseDecimal`. Nothing is lost silently: a read refuses what its target does not hold, and only
+`parseNumber` rounds. Bounds and a step judge the exact value the text writes, never the binary64
+it rounds to:
+
+```ts
+const cents = numberParser({
+  grammar: JSON_NUMBER_GRAMMAR,
+  min: json.parseDecimal('0'),
+  multipleOf: json.parseDecimal('0.01'),
+});
+cents.parseNumber('0.30'); // 0.3
+cents.numberRefusal('0.305'); // { constraint: 'MULTIPLE_OF' }
+```
+
+A grammar takes a text apart into its form, the parts as they are written, and the value is read
+from the form:
+
+```ts
+const grammar = numberGrammar({ allowRadixPrefixes: true, allowSeparators: true });
+grammar.parse('1_000'); // { kind: 'INTEGER', digits: '1_000' }
+numberFormToNumber(grammar.parse('0xFF')); // 255
+JSON_NUMBER_GRAMMAR.scan('[12,3]', 1); // 3: where the number that begins at 1 ends
+```
+
+| Switch               | Admits                                              |
+| -------------------- | --------------------------------------------------- |
+| `allowPlusSign`      | `+1`                                                |
+| `allowLeadingPoint`  | `.5`                                                |
+| `allowSeparators`    | `1_000`, a `_` between two digits                   |
+| `allowRadixPrefixes` | `0xFF`, `0o17`, `0b101`                             |
+| `allowSpecialValues` | `.nan`, `.inf`, `.infinity` and the last two signed |
+
+Every switch is off where it is not given, which is `JSON_NUMBER_GRAMMAR`. Beside `parse`, a
+grammar reads three forms no `number` is, whatever its switches: `parseHexFloat`, `parseRational`
+and `parseComplex`. `parseBinary32` answers the binary32 nearest the binary64 nearest the value,
+which the hub lists among its
+[differences](https://github.com/ltr8-io/ltr8-number/blob/main/docs/differences.md).
+
+## What it refuses
+
+A text refused is a `NumberSyntaxError`, a `SyntaxError`, with a `reason` and an `index` in UTF-16
+units, as `String.prototype.at` takes it:
+
+| `reason`        | What is wrong                                              |
+| --------------- | ---------------------------------------------------------- |
+| `CHARACTER`     | a character no text of the form continues with             |
+| `END`           | the text ends before its form is complete: `-`, `1.`, `0x` |
+| `DECIMAL`       | a decimal read as an integer                               |
+| `SPECIAL_VALUE` | `.nan` or an infinity read to a target that has none       |
+| `RANGE`         | a value the target does not hold                           |
+
+A host holds no `bigint` past a length of its own, some 315,000 decimal digits in Safari's engine and
+323 million in V8. A longer integer is `RANGE` to `parseBigInt` and `parseDecimal`; the other three
+reads make no integer longer than their target's, and answer alike on every host.
+
+A grammar refuses with the first two only. A value that a parser's options refuse is a
+`NumberConstraintError`, a `RangeError`, with the `constraint`. Each read has its refusal, which
+answers the same as frozen data and makes no error, and a `tryParse` throws nothing, whatever it is
+given.
 
 ## Requirements
 
@@ -24,6 +107,7 @@ The repository holds the build and no implementation yet, and nothing is release
 ## Building
 
 ```
+./scripts/fetch-references.sh    # the conformance suite the tests read, from the hub
 npm ci
 npm run typecheck
 npm run lint
@@ -49,9 +133,8 @@ policy in full.
 
 ## Origin
 
-`@ltr8/number` is being prepared within [the TSON implementations](https://tson.io) for Java and
-TypeScript, which write and confirm it first, and it moves here once they have confirmed it. It is
-written to know nothing of TSON (Typed Schema Object Notation) and to be useful without it.
+`@ltr8/number` is written for [TSON](https://tson.io) (Typed Schema Object Notation), whose values
+include numbers. It knows nothing of TSON and is useful without it.
 
 ## Licence
 

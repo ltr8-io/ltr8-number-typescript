@@ -25,7 +25,32 @@ import * as esm from '@ltr8/number';
 import { createRequire } from 'node:module';
 
 // The surface is what test/surface.test.ts lists, in both forms of the package.
-const expected = '';
+const expected = [
+  'JSON_NUMBER_GRAMMAR',
+  'NumberConstraintError',
+  'NumberSyntaxError',
+  'bigintToSafeInteger',
+  'compareDecimals',
+  'compareRationals',
+  'complexFormToComplex',
+  'decimalFromBigInt',
+  'decimalFromNumber',
+  'decimalText',
+  'decimalToNumber',
+  'floatText',
+  'hexFloatFormToNumber',
+  'numberFormToBigInt',
+  'numberFormToDecimal',
+  'numberFormToNumber',
+  'numberGrammar',
+  'numberOptionViolations',
+  'numberParser',
+  'rational',
+  'rationalFormToRational',
+  'rationalText',
+]
+  .sort()
+  .join();
 if (Object.keys(esm).sort().join() !== expected) {
   throw new Error(`ESM: exports ${Object.keys(esm).join()}`);
 }

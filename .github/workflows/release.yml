@@ -74,6 +74,10 @@ jobs:
           fi
           echo "npm $found can stage: npm stage needs npm $needed or later"
 
+      # test/hub/ asks the library every case of the suite, and fails where it finds none.
+      - name: Fetch the hub's conformance suite
+        run: ./scripts/fetch-references.sh
+
       - name: Install dependencies
         run: npm ci
 
@@ -88,6 +92,8 @@ jobs:
 
       - name: Test
         run: npm test
+        env:
+          LTR8_REQUIRE_HUB_VECTORS: '1'
 
       - name: Build
         run: npm run build
