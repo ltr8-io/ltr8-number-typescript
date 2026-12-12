@@ -4,12 +4,6 @@ A TypeScript library that reads a number's text in full and gives its exact valu
 `number`, and the forms other standards define. Its runtime dependencies are of the ltr8 family
 alone, and it has none.
 
-The repository holds the build and no implementation yet: `src/index.ts` exports nothing, and
-`test/surface.test.ts` holds it to that. The library is being prepared within the TSON
-implementations for Java and TypeScript, which write and confirm it first, and it moves here once
-they have confirmed it. What the library answers is settled at the hub, and `README.md` and this
-file gain their account of it in the change that brings it.
-
 `README.md` is the account a consumer reads.
 
 This repository is the TypeScript port of the ltr8-number project, one library in several
@@ -45,11 +39,16 @@ Five rules are the project's:
   differences `docs/differences.md` lists, and a release is cut in every port together. A
   prerelease is this port's own, `1.0.0-rc.0`, and claims no alignment.
 
+The library was written in the TSON implementation for TypeScript,
+`litterat/ltr8-io-tson-typescript`, and imported here with its tests; the commit that brought it
+names its source in an `Imported-from:` trailer.
+
 ## Build
 
 **This list is the CI job, in order** (`.github/workflows/ci.yml`).
 
 ```bash
+./scripts/fetch-references.sh    # the hub's suite, at its pinned commit
 npm ci
 npm run typecheck
 npm run lint
@@ -61,6 +60,14 @@ npm run smoke            # packs, installs into a throwaway project, imports it 
 ```
 
 CI runs the job on Node 24, the oldest `package.json` admits, and on the newest released line.
+
+`test/hub/` asks the library every case of the hub's conformance suite, through every entry point it
+gives the case's format; `test/hub/suite.ts` reads a suite to the contract in its `README.md`, and
+is the same file in every TypeScript port whose hub holds stated cases. It finds the hub where
+`LTR8_HUB_NUMBER` names a checkout, or in the directory `LTR8_HUBS` names, or in
+`.references/hubs/`, or beside this repository. **A hub that is not found reads green**: its cases
+skip unless `LTR8_REQUIRE_HUB_VECTORS` is set, as CI and the release set it. The commit is pinned in
+`scripts/fetch-references.sh`, and moving it is a change like any other.
 
 Packing builds first (`prepack`), so an archive made by `npm pack` or any publish holds the source
 at hand, never a `dist/` left from an earlier build.
@@ -186,3 +193,29 @@ Each is easy to break silently; the test that holds it is named.
 
 - The runtime exports are exactly those `surface.test.ts` lists, in the ES module and in the
   CommonJS build alike (`surface.test.ts`, `scripts/smoke.sh`).
+- **The grammar is one function for each ABNF rule, and no regular expression**: a grammar written as
+  one is written in a dialect no other language shares. The tests hold the two to agree
+  (`scanner-equivalence.test.ts`, `json-grammar.test.ts`).
+- **With every switch off the grammar is exactly RFC 8259's `number`** (`json-grammar.test.ts`).
+- **A switch only adds texts, and never changes a form** (`switches.test.ts`).
+- **Equal values read equal, and a form keeps what was written** (`grammar.test.ts`,
+  `values.test.ts`).
+- **A bound and a step judge the exact value of the text**, never the binary64 it rounds to, so the
+  five reads of one text agree (`constraints.test.ts`).
+- **A hostile exponent builds no large integer**: `1e999999999` is judged by its digits and its
+  exponent (`constraints.test.ts`, `refusal.test.ts`).
+- **A read loses nothing silently**: only `parseNumber` rounds, and a value past the target is
+  `RANGE` (`parser.test.ts`).
+- **A scan gives back nothing it took**: `1.` refuses, and does not end at the `1`
+  (`scan.test.ts`).
+- **A binary32 is rounded twice**, to the binary64 and then by `Math.fround`, which the hub's
+  `docs/differences.md` lists. `test/hub/number.test.ts` reads that list and holds the port to it, so
+  `scripts/fetch-references.sh` fetches the page beside the suite.
+- **A refusal as data is the one the error carries**, of the functions and of a parser alike: the
+  error is made from the data (`refusal.test.ts`).
+- **What a message quotes of a refused text is safe to log**: at most 40 code points, with controls,
+  format characters, line separators and lone surrogates escaped (`quoting.test.ts`,
+  `refusal-message.test.ts`).
+- **Every case of the hub's suite runs and passes, skipping none** (`test/hub/number.test.ts`). A
+  failing case is a defect of the library or of the case, and either is an issue at the hub: neither
+  the reader nor the case is bent to pass.
