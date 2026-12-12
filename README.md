@@ -22,7 +22,7 @@ import {
   compareDecimals,
   decimalText,
   JSON_NUMBER_GRAMMAR,
-  numberFormToBigInt,
+  numberFormToNumber,
   numberGrammar,
   numberParser,
 } from '@ltr8/number';
@@ -58,7 +58,7 @@ from the form:
 ```ts
 const grammar = numberGrammar({ allowRadixPrefixes: true, allowSeparators: true });
 grammar.parse('1_000'); // { kind: 'INTEGER', digits: '1_000' }
-numberFormToBigInt(grammar.parse('0xFF')); // 255n
+numberFormToNumber(grammar.parse('0xFF')); // 255
 JSON_NUMBER_GRAMMAR.scan('[12,3]', 1); // 3: where the number that begins at 1 ends
 ```
 
@@ -88,6 +88,10 @@ units, as `String.prototype.at` takes it:
 | `DECIMAL`       | a decimal read as an integer                               |
 | `SPECIAL_VALUE` | `.nan` or an infinity read to a target that has none       |
 | `RANGE`         | a value the target does not hold                           |
+
+A host holds no `bigint` past a length of its own, some 315,000 decimal digits in Safari's engine and
+323 million in V8. A longer integer is `RANGE` to `parseBigInt` and `parseDecimal`; the other three
+reads make no integer longer than their target's, and answer alike on every host.
 
 A grammar refuses with the first two only. A value that a parser's options refuse is a
 `NumberConstraintError`, a `RangeError`, with the `constraint`. Each read has its refusal, which

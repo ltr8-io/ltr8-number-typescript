@@ -204,18 +204,24 @@ Each is easy to break silently; the test that holds it is named.
   five reads of one text agree (`constraints.test.ts`).
 - **A hostile exponent builds no large integer**: `1e999999999` is judged by its digits and its
   exponent (`constraints.test.ts`, `refusal.test.ts`).
+- **A read answers its value or its refusal, and never the host's error**, whatever the text's length.
+  A host holds no `bigint` past a length of its own, so a bounded target refuses by the count of
+  significant digits, a bound and a step judge the digits and not an integer of them, and
+  `parseBigInt` and `parseDecimal` alone make an integer as long as the text and answer `RANGE`
+  where the host cannot (`long.test.ts`, on a stand-in for a host that holds little).
 - **A read loses nothing silently**: only `parseNumber` rounds, and a value past the target is
   `RANGE` (`parser.test.ts`).
 - **A scan gives back nothing it took**: `1.` refuses, and does not end at the `1`
   (`scan.test.ts`).
 - **A binary32 is rounded twice**, to the binary64 and then by `Math.fround`, which the hub's
-  `docs/differences.md` lists. `test/hub/number.test.ts` reads that list and holds the port to it, so
+  `docs/differences.md` lists. `test/hub/number.test.ts` reads that list and holds the port to it, and
+  holds the answer to be a binary32, so
   `scripts/fetch-references.sh` fetches the page beside the suite.
 - **A refusal as data is the one the error carries**, of the functions and of a parser alike: the
   error is made from the data (`refusal.test.ts`).
 - **What a message quotes of a refused text is safe to log**: at most 40 code points, with controls,
   format characters, line separators and lone surrogates escaped (`quoting.test.ts`,
-  `refusal-message.test.ts`).
+  `syntax-error.test.ts`).
 - **Every case of the hub's suite runs and passes, skipping none** (`test/hub/number.test.ts`). A
   failing case is a defect of the library or of the case, and either is an issue at the hub: neither
   the reader nor the case is bent to pass.
