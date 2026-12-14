@@ -186,7 +186,7 @@ describe('numberGrammar', () => {
       allowSeparators: false,
       allowRadixPrefixes: false,
       allowSpecialValues: false,
-      maxTextLength: 128,
+      maxLength: 128,
     };
     expect(numberGrammar().options).toStrictEqual(off);
     expect(numberGrammar({}).options).toStrictEqual(off);
@@ -200,7 +200,7 @@ describe('numberGrammar', () => {
       allowSeparators: true,
       allowRadixPrefixes: false,
       allowSpecialValues: false,
-      maxTextLength: 128,
+      maxLength: 128,
     });
   });
 
@@ -249,6 +249,6 @@ describe('numberGrammar', () => {
     expect(() => numberGrammar(null as unknown as object)).toThrow(
       new TypeError('options must be an object'),
     );
-    expect(() => numberGrammar('all' as unknown as object)).toThrow(TypeError);
+    expect(() => numberGrammar('all')).toThrow(TypeError);
   });
 });

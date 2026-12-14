@@ -111,6 +111,9 @@ export function prefixed(digits: string, bits: 1 | 3 | 4): string {
 
 /** Bits read at a time: a multiple of the bits of a digit of every radix. */
 const CHUNK_BITS = 24_000;
+/** Bits read at a time where the modulus has more than {@link WIDE}, which leave it more room. */
+const WIDE_CHUNK_BITS = 2_400;
+const WIDE = 500_000n;
 /** Decimal digits of one limb of {@link decimalOf}, some as many bits as a chunk has. */
 const LIMB = 7_000;
 
@@ -154,8 +157,8 @@ const ALWAYS_HELD = 1_000_000n;
 
 /**
  * Whether this host may hold an integer of `length` decimal digits, from its length alone: false
- * only where it does not. The host is asked for a power of two no greater than the integer, which it
- * refuses at once, where a power of ten past what it holds costs it seconds before it stops.
+ * only where it does not. The host is asked for a power of two no greater than the integer, which
+ * it refuses at once, where a power of ten past what it holds costs it seconds before it stops.
  */
 export function mayHold(length: bigint): boolean {
   // The bits of the least integer of that length, or one less.
@@ -193,7 +196,7 @@ export function compareBased(a: Based, b: Written): number {
 
 /** The remainder of a based integer's magnitude over `modulus`, which is above zero. */
 export function basedRemainder(value: Based, modulus: bigint): bigint {
-  const size = CHUNK_BITS / value.bits;
+  const size = (modulus >> WIDE === 0n ? CHUNK_BITS : WIDE_CHUNK_BITS) / value.bits;
   let rest = 0n;
   for (let at = 0; at < value.digits.length; at += size) {
     const chunk = value.digits.slice(at, at + size);

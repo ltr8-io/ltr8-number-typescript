@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { constraintsOf, judge, judgeBased } from '../src/constraints.js';
 import {
@@ -25,6 +25,15 @@ function based(value: bigint, bits: 1 | 3 | 4): Based {
   const magnitude = value < 0n ? -value : value;
   return { negative: value < 0n, digits: magnitude.toString(RADIX[bits]), bits };
 }
+
+/** Asked only where the host has no room to divide the digits, which none here lacks. */
+const notAsked = (): never => {
+  throw new Error('the integer was asked for');
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const held = (value: bigint) => writtenOf({ unscaled: value, exponent: 0n });
 
@@ -94,11 +103,54 @@ describe('a based integer, judged on its digits', () => {
       for (const value of [many, -many, many + 1n, many + step / 2n, many + 2n ** 2000n]) {
         for (const bits of BITS) {
           const expected = judge(constraints, held(value));
-          expect(judgeBased(constraints, based(value, bits))).toBe(expected);
+          expect(judgeBased(constraints, based(value, bits), notAsked)).toBe(expected);
         }
       }
-      expect(judgeBased(constraints, based(many, 4))).toBeUndefined();
+      expect(judgeBased(constraints, based(many, 4), notAsked)).toBeUndefined();
     }
+  });
+
+  it('is a multiple of a step of more bits than are read at a time', () => {
+    // About the bits past which fewer are read at a time, so that a host has room for them.
+    for (const bits of [499_999n, 500_000n, 500_001n, 900_000n]) {
+      const step = 2n ** bits - 1n;
+      const constraints = constraintsOf({ multipleOf: dec(step) });
+      for (const [value, broken] of [
+        [step * 5n, undefined],
+        [step * 5n + 1n, 'MULTIPLE_OF'],
+        [step * 2n ** 60_001n, undefined],
+        [step * 2n ** 60_001n - 2n ** 30_000n, 'MULTIPLE_OF'],
+      ] as const) {
+        expect(judgeBased(constraints, based(value, 4), notAsked)).toBe(broken);
+      }
+    }
+  });
+
+  it('is judged as the integer where the host has no room to divide the digits', () => {
+    const value = 2n ** 20_000n;
+    const digits = based(value, 4);
+    const steps = [3n, 4n].map((step) => constraintsOf({ multipleOf: dec(step) }));
+    const integer = held(value);
+    const host = BigInt;
+    const refuse = (error: Error): void => {
+      vi.stubGlobal('BigInt', (given: string | number) => {
+        if (typeof given === 'string' && given.startsWith('0x')) throw error;
+        return host(given);
+      });
+    };
+    refuse(new RangeError('Out of memory: BigInt is too big'));
+    expect(steps.map((step) => judgeBased(step, digits, () => integer))).toEqual([
+      'MULTIPLE_OF',
+      undefined,
+    ]);
+    // The host does not hold it either, so the read is left to say that.
+    expect(steps.map((step) => judgeBased(step, digits, () => undefined))).toEqual([
+      undefined,
+      undefined,
+    ]);
+    const other = new TypeError('no refusal of a length');
+    refuse(other);
+    expect(() => judgeBased(steps[0], digits, () => integer)).toThrow(other);
   });
 
   it('breaks the lower bound, then the upper, then the step, as the integer does', () => {
@@ -112,7 +164,7 @@ describe('a based integer, judged on its digits', () => {
       { max: dec(value - 1n), multipleOf: dec(3n) },
       { max: dec(value), multipleOf: dec(3n) },
     ];
-    const answers = options.map((o) => judgeBased(constraintsOf(o), based(value, 4)));
+    const answers = options.map((o) => judgeBased(constraintsOf(o), based(value, 4), notAsked));
     expect(answers).toEqual([
       undefined,
       'EXCLUSIVE_MIN',
@@ -122,6 +174,6 @@ describe('a based integer, judged on its digits', () => {
       'MAX',
       'MULTIPLE_OF',
     ]);
-    expect(judgeBased(undefined, based(value, 4))).toBeUndefined();
+    expect(judgeBased(undefined, based(value, 4), notAsked)).toBeUndefined();
   });
 });

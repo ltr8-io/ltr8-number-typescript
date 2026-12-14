@@ -21,7 +21,7 @@ import {
 import { exactOf, mayHold, writtenOf, type Written } from './exact.js';
 import type { BasedIntegerForm, FloatForm, IntegerForm, NumberForm } from './forms.js';
 import { settingsOf, type NumberGrammar, type Settings } from './grammar.js';
-import { isLongerThan } from './length.js';
+import { brokenLength, limitOf, mostDigits } from './length.js';
 import { decimalFromNumber } from './narrowing.js';
 import { MATCH, number, numberForm, refusal } from './scanner.js';
 import {
@@ -41,7 +41,7 @@ import {
  * The options of a number parser:
  *
  * - `grammar`: the grammar whose `number` the parser reads, one `numberGrammar` made. Its
- *   `maxTextLength` is the parser's too.
+ *   lengths are the parser's too.
  * - `allowIntegralDecimals`: whether a read of an integer takes a decimal whose value is an
  *   integer, `1.0` or `1e3`, refusing `1.5` still. Off unless given as `true`, and then every
  *   decimal is refused as an integer, whatever its value.
@@ -64,7 +64,7 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  * | `parseSafeInteger` | the integer, a radix's included, as a `number` that is it exactly | `RANGE` outside -(2^53 - 1) to 2^53 - 1; `SPECIAL_VALUE`; `DECIMAL` for any decimal, or, with `allowIntegralDecimals`, one whose value is not an integer |
  * | `parseInt64` | the integer, a radix's included, as a `bigint` | `RANGE` outside -2^63 to 2^63 - 1; `SPECIAL_VALUE`; `DECIMAL` as `parseSafeInteger` |
  * | `parseNumber` | the binary64 nearest the value; a special value as what it says; `-0` and `-0.0` as `-0` | `RANGE` where the value rounds to an infinity |
- * | `parseBigInt` | the integer, a radix's included, exactly | `SPECIAL_VALUE`; `DECIMAL` as `parseSafeInteger`; the constraint `MAX_TEXT_LENGTH` where a decimal is an integer of more digits than the limit; `RANGE` where it is longer than the host holds as a `bigint` |
+ * | `parseBigInt` | the integer, a radix's included, exactly | `SPECIAL_VALUE`; `DECIMAL` as `parseSafeInteger`; the constraint `MAX_LENGTH` where a decimal is an integer of more digits than the limit; `RANGE` where it is longer than the host holds as a `bigint` |
  * | `parseDecimal` | the value exactly, with its digits as written (`1.50` is 150 and -2, `1e3` is 1 and 3); an integer, of any radix, with exponent 0 | `SPECIAL_VALUE`; `RANGE` where the exponent is outside -(2^31 - 1) to 2^31, a zero's included, or the digits are an integer longer than the host holds |
  *
  * Rounding to the nearest binary64 is accepted, to zero included: `1e-400` reads as `0` and
@@ -74,12 +74,14 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  * to, the count of its fraction digits less its exponent in 32 bits, so that the ports refuse
  * the same texts.
  *
- * **The length.** A text of more characters than the grammar's `maxTextLength`, 128 unless the
- * grammar was given another, is refused by every read for the constraint `MAX_TEXT_LENGTH`, judged
- * before any character is read. The limit is on the text and not on the value, but that
- * `parseBigInt` holds it on the digits of an integer it reads from a decimal too, those the
- * exponent adds among them, before the integer is made: by default `1e127` is read and `1e128`
- * refused. It is judged after `DECIMAL` and before the bounds, which raise no limit.
+ * **The length.** A text shorter than the grammar's `minLength`, longer than its `maxLength`, 128
+ * unless the grammar was given another, or not of its `length` is refused by every read for the
+ * constraint `MIN_LENGTH`, `MAX_LENGTH` or `LENGTH`, judged in that order and before any character
+ * is read. The three are of the text and not of the value, but that `parseBigInt` holds `maxLength`
+ * on the digits of an integer it reads from a decimal too, those the exponent adds among them,
+ * before the integer is made: by default `1e127` is read and `1e128` refused. Where a `length`
+ * takes the place of `maxLength`, the digits are held to the greater of it and 128. It is judged
+ * after `DECIMAL` and before the bounds, which raise no limit.
  *
  * **The constraints.** A value its target holds is then judged against the lower bound, `min` or
  * `exclusiveMin`, the upper, `max` or `exclusiveMax`, and then `multipleOf`, and is refused for
@@ -94,14 +96,14 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  * read cannot take is refused for that first, with its reason: `1.5` read as an integer is
  * `DECIMAL` whatever the bounds.
  *
- * **Where the limit is raised or taken away.** No read multiplies out an exponent it has not judged.
- * `parseSafeInteger`, `parseInt64` and `parseNumber` make no integer longer than their target's,
- * of any radix, so what they answer is the same on every host. A bound and a step are judged on
- * the text's digits, and no read writes an exponent out to judge one, so `1e100000000` costs what
- * `1e1` does. A host holds no `bigint` past a length of its own, some 315,000 decimal digits in
- * JavaScriptCore and 323 million in V8, and past it `parseBigInt` and `parseDecimal` refuse the
- * text as `RANGE`: `parseDecimal` whatever the bounds, and `parseBigInt` after them, so that a bound
- * the value breaks is named on every host. With `maxTextLength` at `Infinity` and
+ * **Where the limit is raised or taken away.** No read multiplies out an exponent it has not
+ * judged. `parseSafeInteger`, `parseInt64` and `parseNumber` make no integer longer than their
+ * target's, of any radix, so what they answer is the same on every host. A bound and a step are
+ * judged on the text's digits, and no read writes an exponent out to judge one, so `1e100000000`
+ * costs what `1e1` does. A host holds no `bigint` past a length of its own, some 315,000 decimal
+ * digits in JavaScriptCore and 323 million in V8, and past it `parseBigInt` and `parseDecimal`
+ * refuse the text as `RANGE`: `parseDecimal` whatever the bounds, and `parseBigInt` after them, so
+ * that a bound the value breaks is named on every host. With `maxLength` at `Infinity` and
  * `allowIntegralDecimals`, `parseBigInt` writes out every digit of the integer, so its cost grows
  * with the exponent: a reader of text it does not trust sets both bounds there, which are judged
  * before the integer is built.
@@ -172,7 +174,7 @@ export interface NumberParser {
    * A `bigint` and a decimal are judged as the numbers they are. A `number` is judged as the
    * value its bits hold exactly, which is not the decimal it was written as: `0.1` is above a
    * `max` of 0.1. `NaN` and the infinities are judged as `.nan` and `.inf` are.
-   * `maxTextLength` is a limit on a text and is never answered.
+   * The lengths are of a text and are never answered.
    *
    * @throws TypeError if `value` is not a `number`, a `bigint` or a decimal
    */
@@ -222,8 +224,9 @@ const MOST_ZEROS = 2147483647n;
 
 /** The form of `text`, or its refusal for its length or by the grammar's `number`. */
 function scanned(text: string, settings: Settings): NumberForm | Refused {
-  if (isLongerThan(text, settings.maxTextLength)) {
-    return breaks('MAX_TEXT_LENGTH');
+  const broken = brokenLength(text, settings);
+  if (broken !== undefined) {
+    return breaks(broken);
   }
   const index = refusal(number(text, 0, settings), text);
   if (index !== MATCH) {
@@ -249,7 +252,7 @@ function marker(text: string): number {
  * digits than a `bigint` is made to hold. It is judged on the digits with the point moved by the
  * exponent, so that a zero, or a fraction, is told apart whatever the exponent.
  *
- * With no `reach`, the integer has at most the digits the limit of `by` gives, and is judged by its
+ * With no `reach`, the integer has at most the digits `maxLength` gives, and is judged by its
  * constraints, before it is made, so that a hostile exponent is refused in place of multiplied out.
  * With one, the constraints are the caller's to judge, after the range.
  */
@@ -269,9 +272,9 @@ function integral(
       return 'RANGE';
     }
   } else {
-    const { maxTextLength } = by.settings;
-    if (maxTextLength !== Number.POSITIVE_INFINITY && length > BigInt(maxTextLength)) {
-      return breaks('MAX_TEXT_LENGTH');
+    const most = mostDigits(by.settings);
+    if (most !== Number.POSITIVE_INFINITY && length > BigInt(most)) {
+      return breaks('MAX_LENGTH');
     }
     const broken = judge(by.constraints, value);
     if (broken !== undefined) {
@@ -364,7 +367,7 @@ function readInt64(text: string, by: Reading): bigint | Refused {
   return readBounded(text, by, INT64, MIN_INT64, MAX_INT64);
 }
 
-/** The digits of a based integer past which it is judged by them and not by the integer they are. */
+/** The most digits of a based integer that is judged as the integer, and not by its digits. */
 const LONG_BASED = 1000;
 
 /**
@@ -384,9 +387,12 @@ function brokenBy(
   } else {
     const based = basedDigits(form);
     broken =
-      based.digits.length > LONG_BASED
-        ? judgeBased(constraints, based)
-        : judge(constraints, basedValue(form));
+      based.digits.length <= LONG_BASED
+        ? judge(constraints, basedValue(form))
+        : judgeBased(constraints, based, () => {
+            const value = heldInteger(form);
+            return isRefused(value) ? undefined : writtenOf({ unscaled: value, exponent: 0n });
+          });
   }
   return broken === undefined ? undefined : breaks(broken);
 }
@@ -400,6 +406,22 @@ function heldInteger(form: IntegerForm | BasedIntegerForm): bigint | NumberSynta
   return form.sign === 'MINUS' ? -magnitude : magnitude;
 }
 
+/**
+ * An integer of any length, or its refusal: for the constraint it breaks, and then as `RANGE`. It
+ * is `held` where it is made already.
+ */
+function readInteger(
+  form: IntegerForm | BasedIntegerForm,
+  by: Reading,
+  held?: bigint,
+): bigint | Refused {
+  if (form.kind === 'BASED_INTEGER' && form.digits.length <= LONG_BASED) {
+    const value = held ?? heldInteger(form);
+    return isRefused(value) ? value : judged(value, by);
+  }
+  return brokenBy(form, by.constraints) ?? held ?? heldInteger(form);
+}
+
 function readBigInt(text: string, by: Reading): bigint | Refused {
   const form = scanned(text, by.settings);
   if (isRefused(form)) {
@@ -410,7 +432,7 @@ function readBigInt(text: string, by: Reading): bigint | Refused {
       return refuse('SPECIAL_VALUE', 0);
     case 'INTEGER':
     case 'BASED_INTEGER':
-      return brokenBy(form, by.constraints) ?? heldInteger(form);
+      return readInteger(form, by);
     case 'FLOAT': {
       const read = by.integralDecimals ? integral(form, by) : 'DECIMAL';
       return typeof read === 'string' ? integralRefusal(read, text) : read;
@@ -458,10 +480,9 @@ function readDecimal(text: string, by: Reading): Decimal | Refused {
     return refuse('SPECIAL_VALUE', 0);
   }
   if (form.kind !== 'FLOAT') {
-    const unscaled = heldInteger(form);
-    return isRefused(unscaled)
-      ? unscaled
-      : (brokenBy(form, by.constraints) ?? Object.freeze({ unscaled, exponent: 0 }));
+    const held = heldInteger(form);
+    const unscaled = isRefused(held) ? held : readInteger(form, by, held);
+    return isRefused(unscaled) ? unscaled : Object.freeze({ unscaled, exponent: 0 });
   }
   const { digits, exponent } = floatDigits(form);
   if (exponent < MIN_DECIMAL_EXPONENT || exponent > MAX_DECIMAL_EXPONENT) {
@@ -521,7 +542,11 @@ function entryPoints<T>(
       const value = read(text, by);
       if (isRefused(value)) {
         throw 'constraint' in value
-          ? new NumberConstraintError(value.constraint, text, by.settings.maxTextLength)
+          ? new NumberConstraintError(
+              value.constraint,
+              text,
+              limitOf(value.constraint, by.settings),
+            )
           : new NumberSyntaxError(value.reason, value.index, text);
       }
       return value;

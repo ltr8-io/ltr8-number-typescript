@@ -1,4 +1,4 @@
-import { isLongerThan } from './length.js';
+import { brokenLengthText, isLengthConstraint, type LengthConstraint } from './length.js';
 import { quote } from './quoting.js';
 
 /**
@@ -26,9 +26,11 @@ export type NumberSyntaxReason = 'CHARACTER' | 'END' | 'DECIMAL' | 'SPECIAL_VALU
  * The option of a grammar or of a parser that refused a text or the value it writes, in the order
  * they are judged: the length, then the lower bound, then the upper, then the step.
  *
- * - `MAX_TEXT_LENGTH`: the text has more characters than `maxTextLength`, the grammar's option,
- *   whether or not it is of the form; or, of `parseBigInt` with `allowIntegralDecimals`, a decimal
- *   is an integer of more digits than that, `1e128`.
+ * - `MIN_LENGTH`: the text is shorter than the grammar's `minLength`, whatever it holds.
+ * - `MAX_LENGTH`: the text is longer than the grammar's `maxLength`, whatever it holds; or, of
+ *   `parseBigInt` with `allowIntegralDecimals`, a decimal is an integer of more digits than that,
+ *   `1e128`.
+ * - `LENGTH`: the text is not of the grammar's `length`, whatever it holds.
  * - `MIN`: the value is less than `min`.
  * - `EXCLUSIVE_MIN`: the value is not greater than `exclusiveMin`.
  * - `MAX`: the value is greater than `max`.
@@ -36,7 +38,7 @@ export type NumberSyntaxReason = 'CHARACTER' | 'END' | 'DECIMAL' | 'SPECIAL_VALU
  * - `MULTIPLE_OF`: the value is not an integer multiple of `multipleOf`.
  */
 export type NumberConstraint =
-  'MAX_TEXT_LENGTH' | 'MIN' | 'EXCLUSIVE_MIN' | 'MAX' | 'EXCLUSIVE_MAX' | 'MULTIPLE_OF';
+  LengthConstraint | 'MIN' | 'EXCLUSIVE_MIN' | 'MAX' | 'EXCLUSIVE_MAX' | 'MULTIPLE_OF';
 
 /**
  * Why and where a text is refused as a number, as data: what a grammar's or a parser's
@@ -64,18 +66,18 @@ export interface NumberConstraintRefusal {
 /**
  * Why a grammar or a parser refused a text, as data: `'reason' in refusal` where the text is not
  * of the form or names a value the target of the read does not hold, `'constraint' in refusal`
- * where an option refused it. A text past `maxTextLength` is one an option refused, so it is told
+ * where an option refused it. A text past `maxLength` is one an option refused, so it is told
  * apart from one that is no number.
  */
 export type NumberRefusal = NumberSyntaxRefusal | NumberConstraintRefusal;
 
 /**
  * Thrown by a `parse...` or a `scan` of a grammar, or a `parse...` of a parser, when the text is
- * not of the form read, or names a value the target of the read does not hold. {@link reason} and {@link index} say what
- * was wrong and where, and are the same in every port of this library. The message is for
- * reading and may change: it quotes the text as every `ltr8-*` library does,
- * its first 40 code points, escaping each control, format and separator character, a lone
- * surrogate, `"` and `\`, so that no text can break or forge a line of a log.
+ * not of the form read, or names a value the target of the read does not hold. {@link reason} and
+ * {@link index} say what was wrong and where, and are the same in every port of this library. The
+ * message is for reading and may change: it quotes the text as every `ltr8-*` library does, its
+ * first 40 code points, escaping each control, format and separator character, a lone surrogate,
+ * `"` and `\`, so that no text can break or forge a line of a log.
  */
 export class NumberSyntaxError extends SyntaxError {
   override readonly name = 'NumberSyntaxError';
@@ -100,11 +102,11 @@ export class NumberSyntaxError extends SyntaxError {
 }
 
 /**
- * Thrown by a `parse...` of a grammar or of a parser when an option refuses the text for its length,
- * and by one of a parser when an option refuses the value: a different class from
+ * Thrown by a `parse...` of a grammar or of a parser when an option refuses the text for its
+ * length, and by one of a parser when an option refuses the value: a different class from
  * {@link NumberSyntaxError}, so that a text that is no number and one the options decline are told
- * apart. {@link constraint} names the option. The message is for reading and may change, and quotes the text as a
- * {@link NumberSyntaxError}'s does.
+ * apart. {@link constraint} names the option. The message is for reading and may change, and quotes
+ * the text as a {@link NumberSyntaxError}'s does.
  */
 export class NumberConstraintError extends RangeError {
   override readonly name = 'NumberConstraintError';
@@ -112,23 +114,16 @@ export class NumberConstraintError extends RangeError {
   /** The option that refused the text or its value. */
   readonly constraint: NumberConstraint;
 
-  /** `limit` is the `maxTextLength` a text or an integer is past, which the message states. */
+  /** `limit` is the value of an option on a length, which the message states. */
   constructor(constraint: NumberConstraint, text: string, limit?: number) {
     super(
-      `${quote(text)} ${constraint === 'MAX_TEXT_LENGTH' ? tooLong(text, limit) : broken(constraint)}`,
+      `${quote(text)} ${isLengthConstraint(constraint) ? brokenLengthText(text, constraint, limit) : broken(constraint)}`,
     );
     this.constraint = constraint;
   }
 }
 
-function tooLong(text: string, limit: number | undefined): string {
-  const stated = limit === undefined ? 'maxTextLength' : `maxTextLength, ${String(limit)}`;
-  return limit === undefined || isLongerThan(text, limit)
-    ? `has more characters than ${stated}`
-    : `is an integer of more digits than ${stated}`;
-}
-
-function broken(constraint: Exclude<NumberConstraint, 'MAX_TEXT_LENGTH'>): string {
+function broken(constraint: Exclude<NumberConstraint, LengthConstraint>): string {
   switch (constraint) {
     case 'MIN':
       return 'is less than min';

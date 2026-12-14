@@ -99,8 +99,8 @@ export interface HubCase {
 export const UNLIMITED = 'unlimited';
 
 /**
- * The limit a case gives `option`, one of its format's {@link Format.limits}: the integer,
- * `Infinity` for no limit, or `undefined` where the case leaves the default.
+ * The limit a case gives `option`, which limits a length: the integer, `Infinity` for
+ * {@link UNLIMITED}, or `undefined` where the case does not give it.
  */
 export function limitOf(c: HubCase, option: string): number | undefined {
   const given = c.options?.[option];
@@ -471,6 +471,11 @@ function readCase(
     for (const option of Object.keys(options)) {
       if (!format.options.includes(option)) {
         return `its option ${option} is not one the README lists for ${formatName}`;
+      }
+    }
+    for (const option of Object.keys(options)) {
+      if (options[option] === UNLIMITED && format.limits?.includes(option) !== true) {
+        return `its option ${option} is "${UNLIMITED}", and it is no limit that has a default`;
       }
     }
     for (const option of format.limits ?? []) {

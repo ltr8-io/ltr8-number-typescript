@@ -65,22 +65,22 @@ const BOUNDS = ['min', 'exclusive_min', 'max', 'exclusive_max', 'multiple_of'] a
 const SYNTAX = { CHARACTER: true, END: true };
 const TYPED = { ...SYNTAX, DECIMAL: true, SPECIAL_VALUE: true, RANGE: true };
 
-const LIMIT = 'max_text_length';
+const LENGTHS = ['min_length', 'max_length', 'length'] as const;
 const SCAN: Format = {
-  options: [...SWITCHES, LIMIT],
-  limits: [LIMIT],
+  options: [...SWITCHES, ...LENGTHS],
+  limits: ['max_length'],
   reasons: SYNTAX,
   constraints: [],
   writes: false,
 };
-const FORM: Format = { ...SCAN, constraints: [LIMIT], textConstraints: [LIMIT] };
+const FORM: Format = { ...SCAN, constraints: LENGTHS, textConstraints: LENGTHS };
 
 function typed(integral: boolean): Format {
   return {
     ...FORM,
     options: [...FORM.options, ...BOUNDS, ...(integral ? ['allow_integral_decimals'] : [])],
     reasons: TYPED,
-    constraints: [LIMIT, ...BOUNDS],
+    constraints: [...LENGTHS, ...BOUNDS],
   };
 }
 
@@ -120,19 +120,26 @@ function on(c: HubCase, option: string): boolean {
 }
 
 function grammarOf(c: HubCase): NumberGrammar {
-  const limit = limitOf(c, LIMIT);
+  const given = {
+    minLength: limitOf(c, 'min_length'),
+    maxLength: limitOf(c, 'max_length'),
+    length: limitOf(c, 'length'),
+  };
+  const lengths = Object.fromEntries(
+    Object.entries(given).filter(([, limit]) => limit !== undefined),
+  );
   return numberGrammar({
     allowPlusSign: on(c, 'allow_plus_sign'),
     allowLeadingPoint: on(c, 'allow_leading_point'),
     allowSeparators: on(c, 'allow_separators'),
     allowRadixPrefixes: on(c, 'allow_radix_prefixes'),
     allowSpecialValues: on(c, 'allow_special_values'),
-    ...(limit === undefined ? {} : { maxTextLength: limit }),
+    ...lengths,
   });
 }
 
 /** A bound as a case states one: a decimal string of RFC 8259's form, of any length. */
-const BOUND = numberParser({ grammar: numberGrammar({ maxTextLength: Infinity }) });
+const BOUND = numberParser({ grammar: numberGrammar({ maxLength: Infinity }) });
 
 function boundsOf(c: HubCase): NumberConstraintOptions {
   const read = (option: string): Decimal | undefined => {
@@ -644,7 +651,10 @@ function judgeSafeInteger(c: HubCase, parser: NumberParser, text: string): strin
     out.push(`parser.parseSafeInteger accepted ${String(read.value)}, and the long is refused`);
   } else if (c.refused?.constraint !== undefined) {
     const named = constraintOf(read.thrown) === c.refused.constraint;
-    if (!named && (c.refused.constraint === LIMIT || !range(read.thrown))) {
+    if (
+      !named &&
+      (LENGTHS.some((length) => length === c.refused?.constraint) || !range(read.thrown))
+    ) {
       out.push(`parser.parseSafeInteger threw ${describeThrown(read.thrown)}`);
     }
   } else {

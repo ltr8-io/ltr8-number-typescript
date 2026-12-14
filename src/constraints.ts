@@ -412,15 +412,32 @@ export function judge(
   );
 }
 
-/** The first constraint a based integer, which is not zero, breaks, as {@link judge} answers it. */
+/**
+ * The first constraint a based integer, which is not zero, breaks, as {@link judge} answers it.
+ *
+ * A step near the longest integer the host holds leaves no room to divide the digits by it. The
+ * integer `held` answers is then judged in their place. Where the host holds none that long, `held`
+ * answers `undefined` and the step is passed over, so that the read refuses the text as `RANGE`.
+ */
 export function judgeBased(
   constraints: Constraints | undefined,
   value: Based,
+  held: () => Written | undefined,
 ): NumberConstraint | undefined {
   return judgeBy(
     constraints,
     (bound) => compareBased(value, bound),
-    (step) => isBasedMultiple(value, step),
+    (step) => {
+      try {
+        return isBasedMultiple(value, step);
+      } catch (error) {
+        if (!(error instanceof RangeError)) {
+          throw error;
+        }
+      }
+      const integer = held();
+      return integer === undefined || isMultiple(integer, step);
+    },
   );
 }
 

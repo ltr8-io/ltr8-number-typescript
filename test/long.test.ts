@@ -31,7 +31,7 @@ const GRAMMAR = numberGrammar({
   allowRadixPrefixes: true,
   allowSeparators: true,
   allowSpecialValues: true,
-  maxTextLength: Infinity,
+  maxLength: Infinity,
 });
 
 const HOSTS = [
@@ -271,6 +271,15 @@ describe('an integer longer than the host holds', () => {
       expect(below.decimalRefusal(text)).toStrictEqual(RANGE);
     }
     expect(above.decimalRefusal(`99.${'9'.repeat(LONG)}`)).toStrictEqual(RANGE);
+  });
+
+  it('is RANGE under a step the host has no room to divide it by', () => {
+    holdNoLong(() => new RangeError('Out of memory: BigInt is too big'));
+    const p = parser({ multipleOf: dec(3n) });
+    const text = `0x${'f'.repeat(LONG)}`;
+    expect(p.bigIntRefusal(text)).toStrictEqual(RANGE);
+    expect(p.decimalRefusal(text)).toStrictEqual(RANGE);
+    expect(p.tryParseBigInt(text)).toBeUndefined();
   });
 
   it.each(HOSTS)('is a RangeError of the library to a function of a form, on %s', (_, error) => {

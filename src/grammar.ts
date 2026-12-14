@@ -1,13 +1,12 @@
 import {
   NumberConstraintError,
   NumberSyntaxError,
-  type NumberConstraintRefusal,
   type NumberRefusal,
   type NumberSyntaxReason,
   type NumberSyntaxRefusal,
 } from './errors.js';
 import type { ComplexForm, HexFloatForm, NumberForm, RationalForm } from './forms.js';
-import { DEFAULT_MAX_TEXT_LENGTH, isLongerThan } from './length.js';
+import { brokenLength, limitOf, settledLengths, type Lengths } from './length.js';
 import {
   binary32,
   complex,
@@ -25,8 +24,8 @@ import {
 import { hexFloatFormToNumber, numberFormToNumber } from './values.js';
 
 /**
- * The options of a number grammar: five switches and a limit. Each switch is off unless given as
- * `true`, and each adds texts to what the grammar reads and takes none away:
+ * The options of a number grammar: five switches and three lengths. Each switch is off unless given
+ * as `true`, and each adds texts to what the grammar reads and takes none away:
  *
  * - `allowPlusSign`: a number may open with `+`. An exponent's sign, and the sign between a
  *   complex number's two parts, may be `+` whatever this is.
@@ -38,10 +37,15 @@ import { hexFloatFormToNumber, numberFormToNumber } from './values.js';
  * - `allowSpecialValues`: `.nan`, `.inf` and `.infinity` are numbers, an infinity with a sign
  *   or without one.
  *
- * `maxTextLength` is the most characters a text may have, each a code point, its sign, point,
- * separators, prefix and letters among them: an integer of 1 or more, 128 unless given, or
- * `Infinity` for no limit. It is the library's own and no standard's, and every read but a scan
- * holds it.
+ * The lengths are of the text, as `String.prototype.length` counts it: its sign, point, separators,
+ * prefix and letters among it. Every read but a scan holds them.
+ *
+ * - `minLength`: the least length admitted, an integer of 0 or more.
+ * - `maxLength`: the greatest, an integer of 1 or more, or `Infinity` for no limit. It is
+ *   128 where neither it nor a `length` is given, so that a `minLength` above 128 needs one of the
+ *   two. That default is the library's own and no standard's.
+ * - `length`: the one length admitted, an integer of 1 or more, which takes the place of the
+ *   default `maxLength`.
  */
 export interface NumberGrammarOptions {
   readonly allowPlusSign?: boolean;
@@ -49,7 +53,9 @@ export interface NumberGrammarOptions {
   readonly allowSeparators?: boolean;
   readonly allowRadixPrefixes?: boolean;
   readonly allowSpecialValues?: boolean;
-  readonly maxTextLength?: number;
+  readonly minLength?: number;
+  readonly maxLength?: number;
+  readonly length?: number;
 }
 
 /**
@@ -64,30 +70,35 @@ export interface NumberGrammarOptions {
  * `scanRefusal` alone read a `number` out of a larger text.
  *
  * - `parse...` answers the form. It throws a {@link NumberConstraintError} whose constraint is
- *   `MAX_TEXT_LENGTH` for a text longer than `maxTextLength`, judged before any character is read,
- *   so whether or not the text is of the form. Any other it refuses with a
- *   {@link NumberSyntaxError} whose reason is `CHARACTER` or `END` and whose index is the first
- *   character no text of the form continues with. It throws a `TypeError` for an argument that is
- *   not a string.
+ *   `MIN_LENGTH`, `MAX_LENGTH` or `LENGTH` for a text of a length the options do not admit, judged
+ *   before any character is read, so whether or not the text is of the form. Any other it refuses
+ *   with a {@link NumberSyntaxError} whose reason is `CHARACTER` or `END` and whose index is the
+ *   first character no text of the form continues with. It throws a `TypeError` for an argument
+ *   that is not a string.
  * - `tryParse...` answers the form, or `undefined`. It throws nothing: an argument that is not a
  *   string is refused as any other.
  * - `is...` answers whether the text is of the form, and throws nothing.
- * - `...Refusal` answers why and where its `parse...` would refuse the text, as data and without
- *   an error made: the constraint the {@link NumberConstraintError} states, or the reason and the
+ * - `...Refusal` answers why and where its `parse...` would refuse the text, as data and without an
+ *   error made: the constraint the {@link NumberConstraintError} states, or the reason and the
  *   index the {@link NumberSyntaxError} does, frozen, or `undefined` where the `parse...` would
- *   answer a form. `'constraint' in refusal` tells a text past the limit, which may be of the
- *   form, from one that is not. No form is made. It is named as its
- *   `parse...` is, less the `parse`: `refusal` beside `parse`, `rationalRefusal` beside
- *   `parseRational`. It throws a `TypeError` for an argument that is not a string.
+ *   answer a form. `'constraint' in refusal` tells a text of a length not admitted, which may be
+ *   of the form, from one that is not. No form is made. It is named as its `parse...` is, less the
+ *   `parse`: `refusal` beside `parse`, `rationalRefusal` beside `parseRational`. It throws a
+ *   `TypeError` for an argument that is not a string.
  *
- * A scan has no limit: it makes nothing, and its answer is where the number ends. It tells whether
- * a text past the limit has a number's form: `tryScan(text) === text.length`.
+ * A scan holds no length: it makes nothing, and its answer is where the number ends. It tells
+ * whether a text past `maxLength` has a number's form: `tryScan(text) === text.length`.
  *
  * It is frozen, holds no state, and its entry points may be called apart from it.
  */
 export interface NumberGrammar {
-  /** The switches as decided, each `true` or `false`, and the limit, `Infinity` where none is set. */
-  readonly options: Readonly<Required<NumberGrammarOptions>>;
+  /**
+   * The switches as decided, each `true` or `false`, and the lengths: each as it was given, and
+   * `maxLength` at 128 where neither it nor a `length` was.
+   */
+  readonly options: Readonly<
+    Required<Omit<NumberGrammarOptions, LengthOption>> & Pick<NumberGrammarOptions, LengthOption>
+  >;
 
   /** The `number` that `text` is in full, as its form. */
   readonly parse: (text: string) => NumberForm;
@@ -101,7 +112,7 @@ export interface NumberGrammar {
   /**
    * Where the `number` that opens `text` at `from` ends, for a tokenizer reading one out of a
    * larger text: the index after it, whose character, or the end, continues no `number`. It is
-   * never refused for `maxTextLength`. `from`
+   * never refused for a length. `from`
    * is 0 unless given, and the index answered counts from the start of `text`, as `from` does.
    *
    * It commits as `parse` does and never gives back a point or an exponent it took: `12,` ends
@@ -189,24 +200,16 @@ const SWITCHES = [
   'allowSpecialValues',
 ] as const;
 
-/** The switches and the limit a grammar reads by. */
-export interface Settings extends Switches {
-  readonly maxTextLength: number;
-}
+type LengthOption = 'minLength' | 'maxLength' | 'length';
 
-/** Each switch as given, or off, no combination of them being refused, and the limit. */
+/** The switches and the lengths a grammar reads by. */
+export type Settings = Switches & Lengths;
+
+/** Each switch as given, or off, no combination of them being refused, and the lengths. */
 function decided(options: NumberGrammarOptions): Settings {
   const given: unknown = options;
   if (typeof given !== 'object' || given === null) {
     throw new TypeError('options must be an object');
-  }
-  const length: unknown = options.maxTextLength;
-  const limit = length === undefined ? DEFAULT_MAX_TEXT_LENGTH : length;
-  if (typeof limit !== 'number') {
-    throw new TypeError('maxTextLength must be a number');
-  }
-  if (limit !== Number.POSITIVE_INFINITY && !(Number.isInteger(limit) && limit >= 1)) {
-    throw new RangeError('maxTextLength must be an integer of 1 or more, or Infinity');
   }
   const settings = {
     allowPlusSign: false,
@@ -214,7 +217,7 @@ function decided(options: NumberGrammarOptions): Settings {
     allowSeparators: false,
     allowRadixPrefixes: false,
     allowSpecialValues: false,
-    maxTextLength: limit,
+    ...settledLengths(options),
   };
   for (const name of SWITCHES) {
     const allow: unknown = options[name];
@@ -227,11 +230,10 @@ function decided(options: NumberGrammarOptions): Settings {
 }
 
 /**
- * Makes the grammar of the switches given, every other being off, which reads a text of at most
- * `maxTextLength` characters. In ABNF (RFC 5234), except
- * that a quoted string matches its exact characters and not either case: the radix prefixes and
- * the special values are lower case only, and `e`/`E` and `p`/`P` are each written out. A rule
- * marked with a switch is absent where the switch is off.
+ * Makes the grammar of the switches given, every other being off, of the texts whose length the
+ * options admit. In ABNF (RFC 5234), except that a quoted string matches its exact characters and
+ * not either case: the radix prefixes and the special values are lower case only, and `e`/`E` and
+ * `p`/`P` are each written out. A rule marked with a switch is absent where the switch is off.
  *
  * ```
  * number          = special-value / based-integer / float / integer
@@ -277,10 +279,10 @@ function decided(options: NumberGrammarOptions): Settings {
  * special values are those of YAML's core schema, in lower case only, with `.infinity` beside
  * `.inf`.
  *
- * @throws RangeError if `maxTextLength` is given and is neither an integer of 1 or more nor
- *   `Infinity`
- * @throws TypeError if `options` is not an object, a switch is given and is not a boolean, or
- *   `maxTextLength` is given and is not a number
+ * @throws RangeError if a length is out of its range, or the lengths admit none: `minLength` above
+ *   `maxLength`, given or by default, or `length` below `minLength` or above `maxLength`
+ * @throws TypeError if `options` is not an object, a switch is given and is not a boolean, or a
+ *   length is given and is not a number
  */
 export function numberGrammar(options: NumberGrammarOptions = {}): NumberGrammar {
   const settings = decided(options);
@@ -377,9 +379,6 @@ function refusedAt(index: number, text: string): NumberSyntaxRefusal {
   return Object.freeze({ reason: reasonAt(index, text), index });
 }
 
-/** The refusal of a text past the limit. */
-const TOO_LONG: NumberConstraintRefusal = Object.freeze({ constraint: 'MAX_TEXT_LENGTH' });
-
 /** The four entry points of one form: its rule, and what takes apart a text the rule read. */
 function entryPoints<F>(
   rule: (text: string, at: number, switches: Switches) => number,
@@ -391,18 +390,18 @@ function entryPoints<F>(
   readonly is: (text: string) => boolean;
   readonly refusal: (text: string) => NumberRefusal | undefined;
 } {
-  const limit = settings.maxTextLength;
   const is = (text: string): boolean =>
     typeof text === 'string' &&
-    !isLongerThan(text, limit) &&
+    brokenLength(text, settings) === undefined &&
     refusal(rule(text, 0, settings), text) === MATCH;
   return {
     parse: (text) => {
       if (typeof text !== 'string') {
         throw new TypeError('text must be a string');
       }
-      if (isLongerThan(text, limit)) {
-        throw new NumberConstraintError('MAX_TEXT_LENGTH', text, limit);
+      const constraint = brokenLength(text, settings);
+      if (constraint !== undefined) {
+        throw new NumberConstraintError(constraint, text, limitOf(constraint, settings));
       }
       const index = refusal(rule(text, 0, settings), text);
       if (index !== MATCH) {
@@ -416,8 +415,9 @@ function entryPoints<F>(
       if (typeof text !== 'string') {
         throw new TypeError('text must be a string');
       }
-      if (isLongerThan(text, limit)) {
-        return TOO_LONG;
+      const constraint = brokenLength(text, settings);
+      if (constraint !== undefined) {
+        return Object.freeze({ constraint });
       }
       const index = refusal(rule(text, 0, settings), text);
       return index === MATCH ? undefined : refusedAt(index, text);
@@ -428,7 +428,8 @@ function entryPoints<F>(
 /**
  * The grammar with every switch off, whose `number` is exactly that of JSON, RFC 8259 section 6:
  * an optional minus, an integer part with no leading zero, an optional fraction of at least one
- * digit, and an optional exponent of at least one digit. Its texts have at most 128 characters, the
- * default, which RFC 8259 does not say; `numberGrammar({ maxTextLength })` makes one of another limit.
+ * digit, and an optional exponent of at least one digit. Its texts are of at most 128 characters,
+ * the default, which RFC 8259 does not say; `numberGrammar({ maxLength })` makes one of another
+ * limit.
  */
 export const JSON_NUMBER_GRAMMAR: NumberGrammar = numberGrammar();
