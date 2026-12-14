@@ -51,7 +51,7 @@ export interface NumberParserOptions extends NumberConstraintOptions {
 
 /**
  * Reads a `number` of its grammar straight to a value: a `number` that is an integer exactly, a
- * `bigint` of 64 bits, a `number` that is the nearest binary64, a `bigint` of any length, or a
+ * `bigint` of 64 bits, a `number` that is the nearest binary64, a `bigint` of any size, or a
  * {@link Decimal}. A radix prefix and separators read to the value they spell. Nothing is lost
  * silently: a read refuses what its target does not hold.
  *
@@ -162,7 +162,9 @@ export interface NumberParser {
    * A `bigint` and a decimal are judged as the numbers they are. A `number` is judged as the
    * value its bits hold exactly, which is not the decimal it was written as: `0.1` is above a
    * `max` of 0.1. `NaN` and the infinities are judged as `.nan` and `.inf` are.
-   * The lengths are of a text and are never answered.
+   * The lengths are of a text and are never answered. No text reaches a value the host cannot
+   * divide, but a `bigint` of the caller's own may: under a `multipleOf`, one of some 314,500
+   * digits makes JavaScriptCore throw its own error.
    *
    * @throws TypeError if `value` is not a `number`, a `bigint` or a decimal
    */
