@@ -24,6 +24,7 @@ import {
   type RationalForm,
 } from '../../src/index.js';
 import {
+  asksJudgement,
   type CaseRefusal,
   codePointIndex,
   describeHubSuite,
@@ -33,10 +34,12 @@ import {
   type HubCase,
   type Json,
   jsonDiffers,
+  judgeOptions,
   judgeRead,
   judgeWrite,
   outcomeOf,
   type SyntaxRefusal,
+  withoutConstraints,
 } from './suite.js';
 
 /**
@@ -44,7 +47,7 @@ import {
  * format: a grammar's three reads of each form, of a hex float's value and of a binary32, and its
  * two scans; a parser's two reads of each target with `violation` beside them; the refusal
  * answered as data beside each raising read; the writer of a binary64; and the two judges of a
- * parser's options. A case with no options is asked of the grammar of JSON and a parser of it
+ * parser's options; and what makes a grammar, for options that make none. A case with no options is asked of the grammar of JSON and a parser of it
  * too, the reads the port has with no option given.
  */
 
@@ -59,28 +62,37 @@ const SWITCHES = [
 ] as const;
 const BOUNDS = ['min', 'exclusive_min', 'max', 'exclusive_max', 'multiple_of'] as const;
 const SYNTAX = { CHARACTER: true, END: true };
-const TYPED = { ...SYNTAX, DECIMAL: true, SPECIAL_VALUE: true, RANGE: true };
+const INTEGER = { ...SYNTAX, DECIMAL: true, SPECIAL_VALUE: true };
+const TYPED = { ...INTEGER, RANGE: true };
 
-const FORM: Format = { options: SWITCHES, reasons: SYNTAX, constraints: [], writes: false };
+const LENGTHS = ['min_length', 'max_length'] as const;
+const SCAN: Format = {
+  options: [...SWITCHES, ...LENGTHS],
+  reasons: SYNTAX,
+  constraints: [],
+  writes: false,
+};
+const FORM: Format = { ...SCAN, constraints: LENGTHS, textConstraints: LENGTHS };
 
 function typed(integral: boolean): Format {
   return {
-    options: [...SWITCHES, ...BOUNDS, ...(integral ? ['allow_integral_decimals'] : [])],
+    ...FORM,
+    options: [...FORM.options, ...BOUNDS, ...(integral ? ['allow_integral_decimals'] : [])],
     reasons: TYPED,
-    constraints: BOUNDS,
-    writes: false,
+    constraints: [...LENGTHS, ...BOUNDS],
   };
 }
 
 const FORMATS: Readonly<Record<string, Format>> = {
   number: FORM,
-  scan: FORM,
+  scan: SCAN,
   rational: FORM,
   complex: FORM,
   'hex-float': FORM,
   binary32: FORM,
   int64: typed(true),
-  integer: typed(true),
+  // An integer of any size is one, and is held to the length alone.
+  integer: { ...typed(true), reasons: INTEGER },
   binary64: typed(false),
   decimal: typed(false),
   'binary64-text': { options: [], reasons: {}, constraints: [], writes: false },
@@ -108,24 +120,36 @@ function on(c: HubCase, option: string): boolean {
 }
 
 function grammarOf(c: HubCase): NumberGrammar {
+  const { min_length: minLength, max_length: maxLength } = c.options ?? {};
   return numberGrammar({
     allowPlusSign: on(c, 'allow_plus_sign'),
     allowLeadingPoint: on(c, 'allow_leading_point'),
     allowSeparators: on(c, 'allow_separators'),
     allowRadixPrefixes: on(c, 'allow_radix_prefixes'),
     allowSpecialValues: on(c, 'allow_special_values'),
+    // What is no number is the grammar's to refuse, which fails the case.
+    ...(minLength === undefined ? {} : { minLength: minLength as number }),
+    ...(maxLength === undefined ? {} : { maxLength: maxLength as number }),
   });
 }
 
-/** A bound as a case states one: a decimal string of RFC 8259's form. */
-const BOUND = numberParser({ grammar: JSON_NUMBER_GRAMMAR });
+/** A bound as a case states one: a decimal string of RFC 8259's form, of any length. */
+function boundOf(text: string): Decimal {
+  const [, sign = '', whole, fraction = '', exponent = '0'] =
+    /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/u.exec(text) ?? [];
+  if (whole === undefined) throw new TypeError(`the bound ${text} is no number`);
+  return {
+    unscaled: BigInt(whole + fraction) * (sign === '-' ? -1n : 1n),
+    exponent: Number(exponent) - fraction.length,
+  };
+}
 
 function boundsOf(c: HubCase): NumberConstraintOptions {
   const read = (option: string): Decimal | undefined => {
     const value = c.options?.[option];
     if (value === undefined) return undefined;
     if (typeof value !== 'string') throw new TypeError(`the option ${option} is no string`);
-    return BOUND.parseDecimal(value);
+    return boundOf(value);
   };
   const min = read('min');
   const exclusiveMin = read('exclusive_min');
@@ -284,7 +308,7 @@ interface Reads<F> {
   readonly parse: (text: string) => F;
   readonly tryParse: (text: string) => F | undefined;
   readonly is: (text: string) => boolean;
-  readonly refusal: (text: string) => NumberSyntaxRefusal | undefined;
+  readonly refusal: (text: string) => NumberRefusal | undefined;
 }
 
 /**
@@ -305,11 +329,12 @@ function judgeForm<F>(
     name === '' ? 'refusal' : `${name.charAt(0).toLowerCase()}${name.slice(1)}Refusal`;
   const each = <T>(entry: string, ask: (made: Reads<F>) => () => T): Record<string, () => T> =>
     Object.fromEntries(grammars.map(([of, made]) => [`${of}.${entry}`, ask(made)]));
-  return judgeRead<F, NumberSyntaxRefusal>(c, {
+  return judgeRead<F, NumberRefusal>(c, {
     raising: each(`parse${name}`, (made) => () => made.parse(text)),
     optional: each(`tryParse${name}`, (made) => () => made.tryParse(text)),
     boolean: each(`is${name === '' ? 'Valid' : name}`, (made) => () => made.is(text)),
     syntax: syntaxOf(text),
+    constraint: constraintOf,
     differs,
     refusal: each(refusal, (made) => () => made.refusal(text)),
     refused: refusedOf(text),
@@ -488,21 +513,27 @@ interface TypedReads<V> {
   readonly refusal: (text: string) => NumberRefusal | undefined;
 }
 
+function isOptionRefusal(thrown: unknown): boolean {
+  return thrown instanceof RangeError && !(thrown instanceof NumberConstraintError);
+}
+
+/** A case whose options make no grammar, which every read of a text is of. */
+function judgeGrammarOptions(c: HubCase): string[] {
+  return judgeOptions(c, { numberGrammar: () => grammarOf(c) }, isOptionRefusal);
+}
+
 function judgeTyped(c: HubCase): string[] {
-  const grammar = grammarOf(c);
   const bounds = boundsOf(c);
+  const made = outcomeOf(() => grammarOf(c));
+  // Options a grammar refuses are judged before a parser is asked for one.
+  if ('thrown' in made) return judgeGrammarOptions(c);
+  const grammar = made.value;
   const options = { grammar, allowIntegralDecimals: on(c, 'allow_integral_decimals'), ...bounds };
 
   if (c.refused?.options === true) {
-    const out: string[] = [];
+    const out = judgeOptions(c, { numberParser: () => numberParser(options) }, isOptionRefusal);
     if (numberOptionViolations(bounds).length === 0) {
       out.push('numberOptionViolations found none, expected a refusal of the options');
-    }
-    const built = outcomeOf(() => numberParser(options));
-    if ('value' in built) {
-      out.push('numberParser built a parser, expected a refusal of the options');
-    } else if (!(built.thrown instanceof RangeError)) {
-      out.push(`numberParser threw ${describeThrown(built.thrown)}, expected a RangeError`);
     }
     return out;
   }
@@ -595,7 +626,8 @@ const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 /**
  * `parseSafeInteger`, which the hub has no format for, held to what a `long` case says of it: a
  * text refused as a `long` is refused the same way, a `long` that is a safe integer is read as
- * that `number`, and one that is not is `RANGE` at 0. A `long` that breaks a constraint is
+ * that `number`, and one that is not is `RANGE` at 0. A text refused for its length is refused so
+ * here, and a `long` that breaks another constraint is
  * refused for it, or as `RANGE` at 0, the case not stating which side of 2^53 its value is.
  * `safeIntegerRefusal` is held to the same, and to answering what `parseSafeInteger` threw.
  */
@@ -621,7 +653,11 @@ function judgeSafeInteger(c: HubCase, parser: NumberParser, text: string): strin
   } else if ('value' in read) {
     out.push(`parser.parseSafeInteger accepted ${String(read.value)}, and the long is refused`);
   } else if (c.refused?.constraint !== undefined) {
-    if (constraintOf(read.thrown) !== c.refused.constraint && !range(read.thrown)) {
+    const named = constraintOf(read.thrown) === c.refused.constraint;
+    if (
+      !named &&
+      (LENGTHS.some((length) => length === c.refused?.constraint) || !range(read.thrown))
+    ) {
       out.push(`parser.parseSafeInteger threw ${describeThrown(read.thrown)}`);
     }
   } else {
@@ -705,34 +741,31 @@ function exactOfForm(form: NumberForm): bigint | Decimal | number {
 /**
  * `parser.violation`, asked of the value the case's read answers under no bound: none for a
  * text the case accepts, and the case's constraint for one it refuses for a constraint. That
- * value is read by a parser of the same grammar and the same `allowIntegralDecimals`, with no
+ * value is read by a parser of the same switches, lengths and `allowIntegralDecimals`, with no
  * bound.
  *
- * Where that value is not the exact value the text writes, which is what the hub's README has
- * every bound judge ("not the value read"), the exact value is asked in its place: a `binary64`
- * of a finite text, rounded from it, and an `integer` the read refuses as `RANGE` for its zeros,
- * which a bound it breaks is named before.
+ * A `binary64` of a finite text is rounded from it, and the hub's README has every bound judge the
+ * exact value ("not the value read"), so the exact value is asked in its place.
  */
 function judgeViolation(c: HubCase, parser: NumberParser, text: string): string[] {
-  const expected = c.refused === undefined ? undefined : c.refused.constraint;
-  if (c.refused !== undefined && expected === undefined) return [];
+  const format = FORMATS[c.format] ?? FORM;
+  if (!asksJudgement(c, format)) return [];
+  const expected = c.refused?.constraint;
   const unbounded = numberParser({
-    grammar: parser.options.grammar,
+    grammar: grammarOf(withoutConstraints(c, format)),
     allowIntegralDecimals: parser.options.allowIntegralDecimals,
   });
   const form = unbounded.options.grammar.tryParse(text);
   if (form === undefined) return ['the text the case judges by its value is no number'];
-  const value =
+  const judged =
     c.format === 'int64'
       ? unbounded.tryParseInt64(text)
       : c.format === 'integer'
         ? unbounded.tryParseBigInt(text)
         : c.format === 'decimal'
           ? unbounded.tryParseDecimal(text)
-          : form.kind === 'SPECIAL_VALUE'
-            ? unbounded.tryParseNumber(text)
-            : undefined;
-  const judged = value ?? exactOfForm(form);
+          : exactOfForm(form);
+  if (judged === undefined) return ['the text the case judges by its value reads to none'];
   const broken = outcomeOf(() => parser.violation(judged));
   if ('thrown' in broken) return [`parser.violation threw ${describeThrown(broken.thrown)}`];
   return broken.value?.toLowerCase() === expected
@@ -768,7 +801,8 @@ function judgeBinary64Text(c: HubCase): string[] {
 
 function judge(c: HubCase): string[] {
   if (c.format === 'binary64-text') return judgeBinary64Text(c);
-  if (FORMATS[c.format]?.reasons === TYPED) return judgeTyped(c);
+  if (FORMATS[c.format]?.options.includes('min') === true) return judgeTyped(c);
+  if (c.refused?.options === true) return judgeGrammarOptions(c);
   const text = c.input;
   if (text === undefined) return ['the case holds no input, and the format reads a text'];
   switch (c.format) {

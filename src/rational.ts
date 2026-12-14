@@ -55,8 +55,7 @@ export function rationalText(value: Rational): string {
  * The rational a rational form is: its numerator with the form's sign, over its denominator,
  * neither reduced. `-2/4` is -2n over 4n, and `-0/5` is 0n over 5n.
  *
- * @throws RangeError if a part is an integer longer than the host holds, as `numberFormToBigInt`
- *   says. Also if a part is not decimal digits or the denominator is zero, which no form the
+ * @throws RangeError if a part is not decimal digits or the denominator is zero, which no form the
  *   grammar gives is.
  */
 export function rationalFormToRational(form: RationalForm): Rational {

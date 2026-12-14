@@ -43,8 +43,13 @@ export interface Format {
    * position: `true` where a case states `index`, `false` where it states none.
    */
   readonly reasons: Readonly<Record<string, boolean>>;
-  /** The constraints a refusal of a value read may name: options, and rules no option sets. */
+  /** The constraints a refusal may name: options, and rules no option sets. */
   readonly constraints: readonly string[];
+  /**
+   * Those of {@link constraints} that are on the text, which is refused for one whether or not it is
+   * of the format. No value is judged by one ({@link asksJudgement}).
+   */
+  readonly textConstraints?: readonly string[];
   /** Whether an accepted case holds the text written for the value read. */
   readonly writes: boolean;
   /**
@@ -82,6 +87,29 @@ export interface HubCase {
   readonly refused?: Refusal;
   readonly accepted?: Json;
   readonly written?: string;
+}
+
+/**
+ * Whether the judgement of a value by the options is asked of a case that states a text: of one
+ * accepted, and of one refused for a constraint on the value it reads to.
+ */
+export function asksJudgement(c: HubCase, format: Format): boolean {
+  if (c.refused === undefined) return c.accepted !== undefined;
+  const { constraint } = c.refused;
+  return constraint !== undefined && format.textConstraints?.includes(constraint) !== true;
+}
+
+/**
+ * The case as the read that answers the value the judgement is asked of is made from it: with every
+ * option taken away that names a constraint on a value. One on the text stays, since the text of a
+ * case that asks for the judgement has met it.
+ */
+export function withoutConstraints(c: HubCase, format: Format): HubCase {
+  const kept = Object.entries(c.options ?? {}).filter(
+    ([option]) =>
+      !format.constraints.includes(option) || format.textConstraints?.includes(option) === true,
+  );
+  return { ...c, options: Object.fromEntries(kept) };
 }
 
 /** What a case asks that a port may be unable to be asked, the first of the contract's two. */
@@ -1171,6 +1199,26 @@ export function judgeRead<V, R extends object = object>(
     }
   }
   return out;
+}
+
+/**
+ * Holds a library to a case that refuses the options: each entry point that makes something of
+ * them, by the name a difference states it under, throws what `isRefusal` says is the library's
+ * refusal of options.
+ */
+export function judgeOptions(
+  c: HubCase,
+  making: Readonly<Record<string, () => unknown>>,
+  isRefusal: (thrown: unknown) => boolean,
+): string[] {
+  if (c.refused?.options !== true) return ['the case does not refuse the options'];
+  return Object.entries(making).flatMap(([name, make]) => {
+    const made = outcomeOf(make);
+    if ('value' in made) return [`${name} made one, expected ${refusalText(c.refused ?? {})}`];
+    return isRefusal(made.thrown)
+      ? []
+      : [`${name} threw ${describeThrown(made.thrown)}, expected ${refusalText(c.refused ?? {})}`];
+  });
 }
 
 /**

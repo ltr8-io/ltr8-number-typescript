@@ -10,14 +10,14 @@ import {
   type NumberConstraintOptions,
   type NumberParser,
 } from '../src/index.js';
-import { ALL_ON, seeded } from './grammars.js';
+import { ALL_ON, JSON_LONGEST, seeded } from './grammars.js';
 
 /**
  * A parser's bounds and step judge the exact value a text writes, whatever the read's target,
  * and options that cannot hold together make no parser.
  */
 
-const DECIMALS = numberParser({ grammar: JSON_NUMBER_GRAMMAR });
+const DECIMALS = numberParser({ grammar: JSON_LONGEST });
 
 /** A decimal from its text. */
 function d(text: string): Decimal {
@@ -292,19 +292,41 @@ describe('the constraints', () => {
   // Each of these would take minutes, or the host's whole memory, were its exponent written out.
   it('refuse a hostile exponent before it is multiplied out', () => {
     const bounded = all({ min: d('-100'), max: d('100') });
-    expectBroken(bounded, '1e100000000', 'MAX', ['BIGINT', 'DECIMAL']);
-    expectBroken(bounded, '-1e100000000', 'MIN', ['BIGINT', 'DECIMAL']);
-    expectBroken(bounded, '1e99999999999', 'MAX', ['BIGINT']);
+    expectBroken(bounded, '1e100000000', 'MAX', ['DECIMAL']);
+    expectBroken(bounded, '-1e100000000', 'MIN', ['DECIMAL']);
+    expectBroken(bounded, '1e1023', 'MAX', ['BIGINT', 'DECIMAL']);
+    expectBroken(bounded, '1e1024', 'MAX_LENGTH', ['BIGINT']);
+    expectBroken(bounded, '1e99999999999', 'MAX_LENGTH', ['BIGINT']);
     expect(verdict(bounded, 'INT64', '1e100000000')).toBe('RANGE at 0');
     expect(verdict(bounded, 'SAFE_INTEGER', '1e100000000')).toBe('RANGE at 0');
     const tenth = all({ multipleOf: d('0.1') });
     expectAdmitted(tenth, '1e100000000', ['DECIMAL']);
     expectBroken(tenth, '1e-100000000', 'MULTIPLE_OF', FRACTIONAL);
-    expectBroken(all({ max: d('1e2000000000') }), '1e2100000000', 'MAX', ['DECIMAL']);
-    expectAdmitted(all({ multipleOf: d('7e-2000000000') }), '7e2000000000', ['DECIMAL']);
-    expectBroken(all({ multipleOf: d('7e-2000000000') }), '1e2000000000', 'MULTIPLE_OF', [
-      'DECIMAL',
-    ]);
+    expectBroken(all({ max: d('1e8192') }), '1e2100000000', 'MAX', ['DECIMAL']);
+    expectAdmitted(all({ multipleOf: d('7e-8192') }), '7e2000000000', ['DECIMAL']);
+    expectBroken(all({ multipleOf: d('7e-8192') }), '1e2000000000', 'MULTIPLE_OF', ['DECIMAL']);
+  });
+
+  it('tell a multiple of as many twos, or fives, as a step of 1,024 digits has', () => {
+    for (const [factor, count] of [
+      [2n, 3401],
+      [5n, 1465],
+    ] as const) {
+      const step = { unscaled: factor ** BigInt(count), exponent: 0 };
+      expect(String(step.unscaled).length).toBeGreaterThan(1023);
+      const parser = all({ multipleOf: step });
+      expectAdmitted(parser, `1e${String(count)}`, ['DECIMAL']);
+      expectAdmitted(parser, '1e2000000000', ['DECIMAL']);
+      expectBroken(parser, `1e${String(count - 1)}`, 'MULTIPLE_OF', ['DECIMAL']);
+      const third = all({ multipleOf: { ...step, unscaled: (step.unscaled / factor ** 9n) * 3n } });
+      expectBroken(third, '1e2000000000', 'MULTIPLE_OF', ['DECIMAL']);
+    }
+  });
+
+  it("take a bound of decimal128's range", () => {
+    const parser = all({ max: d(`9.${'9'.repeat(33)}e6144`) });
+    expectAdmitted(parser, `9.${'9'.repeat(33)}e6144`, ['DECIMAL']);
+    expectBroken(parser, '1e6145', 'MAX', ['DECIMAL']);
   });
 });
 
@@ -546,16 +568,14 @@ describe('options that cannot hold together', () => {
     expect(wrong).toEqual([]);
   });
 
-  // No quotient of these is ever formed: each is of more digits than a host holds.
-  it('are judged whatever the exponents, at the cost of the digits', () => {
+  it('are judged at the furthest exponents as at any', () => {
     const none = ['CONFLICT of multipleOf with min'];
-    const far = 9_000_000_000_000_000;
+    const far = 8192;
     const at = (unscaled: bigint, exponent: number): Decimal => ({ unscaled, exponent });
     expect(rules({ min: at(1n, far), max: at(1n, far), multipleOf: d('3') })).toEqual(none);
     expect(rules({ min: at(3n, far), max: at(3n, far), multipleOf: d('3') })).toEqual([]);
     expect(rules({ min: at(1n, far), max: at(1n, far), multipleOf: d('2.5') })).toEqual([]);
     expect(rules({ min: at(1n, far), max: at(2n, far), multipleOf: d('3') })).toEqual([]);
-    expect(rules({ min: d('1'), max: at(1n, far), multipleOf: d('3') })).toEqual([]);
     expect(rules({ min: d('1'), max: at(1n, far), multipleOf: at(1n, far) })).toEqual([]);
     expect(rules({ min: d('1'), exclusiveMax: at(1n, far), multipleOf: at(1n, far) })).toEqual(
       none,
@@ -564,8 +584,41 @@ describe('options that cannot hold together', () => {
     expect(rules({ min: at(-2n, far), max: at(-1n, far), multipleOf: at(7n, -far) })).toEqual([]);
     expect(rules({ min: at(1n, -far), max: at(2n, -far), multipleOf: at(7n, -far) })).toEqual(none);
     expect(rules({ min: at(1n, -far), max: at(7n, -far), multipleOf: at(7n, -far) })).toEqual([]);
-    expect(rules({ min: at(1n, -far), max: at(1n, far) })).toEqual([]);
     expect(rules({ min: at(1n, far), max: at(1n, -far) })).toEqual(['CONFLICT of min with max']);
+  });
+
+  it('are an option of more digits, or a further exponent, than a bound has', () => {
+    const digits = 10n ** 1024n;
+    for (const option of ['min', 'exclusiveMin', 'max', 'exclusiveMax', 'multipleOf'] as const) {
+      for (const bound of [
+        { unscaled: digits - 1n, exponent: 8192 },
+        { unscaled: digits / 10n, exponent: -8192 },
+      ]) {
+        expect(rules({ [option]: bound })).toEqual([]);
+      }
+      for (const [bound, message] of [
+        [{ unscaled: digits, exponent: 0 }, 'more than 1024 digits'],
+        [{ unscaled: -digits, exponent: 0 }, 'more than 1024 digits'],
+        [{ unscaled: 1n, exponent: 8193 }, 'the exponent 8193, and one is -8192 to 8192'],
+        [{ unscaled: 1n, exponent: -8193 }, 'the exponent -8193, and one is -8192 to 8192'],
+        [
+          { unscaled: 1n, exponent: Number.MAX_SAFE_INTEGER },
+          'the exponent 9007199254740991, and one is -8192 to 8192',
+        ],
+      ] as const) {
+        expect(rules({ [option]: bound })).toEqual([`OUT_OF_RANGE of ${option}`]);
+        expect(refusal({ [option]: bound })).toBe(`${option} has ${message}`);
+      }
+    }
+    expect(rules({ min: { unscaled: -(digits - 1n), exponent: 0 } })).toEqual([]);
+  });
+
+  it('are each option too large, and nothing that turns on one', () => {
+    const large = { unscaled: 1n, exponent: 9000 };
+    expect(rules({ min: large, max: d('1'), multipleOf: { ...large, unscaled: 0n } })).toEqual([
+      'OUT_OF_RANGE of min',
+      'OUT_OF_RANGE of multipleOf',
+    ]);
   });
 
   it('refuse a bound that is no decimal', () => {

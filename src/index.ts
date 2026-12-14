@@ -1,5 +1,6 @@
 /**
- * A number's text, read in full against a grammar of five switches, and its value.
+ * A number's text, read in full against a grammar of five switches and two lengths, and its
+ * value.
  *
  * A grammar takes a text apart into a form: the parts of the number as they are written, digits,
  * separators, radix and sign each as they stand. The value is read from the form, so that equal
@@ -13,10 +14,13 @@
  * parser's `parseSafeInteger` answer a `number` that is exact or refuse. A parser's bounds
  * and step judge the exact value a text writes, never the binary64 it rounds to.
  *
+ * A text of more than 128 characters is refused unless the grammar is given another `maxLength`,
+ * and an option that refuses a text is told apart from a text that is no number.
+ *
  * This is the whole surface, an explicit list.
  */
 
-// The grammar: five switches, and the grammar of JSON, which is all of them off.
+// The grammar: five switches and two lengths, and the grammar of JSON, with every switch off.
 export {
   JSON_NUMBER_GRAMMAR,
   numberGrammar,

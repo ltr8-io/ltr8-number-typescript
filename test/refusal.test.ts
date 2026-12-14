@@ -10,7 +10,7 @@ import {
   NumberSyntaxError,
   type NumberSyntaxRefusal,
 } from '../src/index.js';
-import { ALL_ON, fuzz, grammarOf, seeded, show } from './grammars.js';
+import { ALL_ON, JSON_LONGEST, fuzz, grammarOf, seeded, show } from './grammars.js';
 
 /**
  * A refusal answered as data is the refusal thrown: the same reason and index, or the same
@@ -322,13 +322,13 @@ describe("a parser's refusals", () => {
     }
   });
 
-  it('refuse a hostile exponent by a bound, as the read does, with no integer built', () => {
+  it('refuse a hostile exponent as the read does, with no integer built', () => {
     const parser = numberParser({
-      grammar: JSON_NUMBER_GRAMMAR,
+      grammar: JSON_LONGEST,
       allowIntegralDecimals: true,
       max: DECIMALS.parseDecimal('1000'),
     });
-    expect(parser.bigIntRefusal('1e100000000')).toEqual({ constraint: 'MAX' });
+    expect(parser.bigIntRefusal('1e100000000')).toEqual({ constraint: 'MAX_LENGTH' });
     expect(parser.decimalRefusal('1e100000000')).toEqual({ constraint: 'MAX' });
     expect(parser.numberRefusal('1e100000000')).toEqual({ reason: 'RANGE', index: 0 });
   });

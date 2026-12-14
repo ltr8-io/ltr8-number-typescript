@@ -4,9 +4,6 @@ import {
   compareExact,
   compareWritten,
   exactOf,
-  leadingPlace,
-  remainder,
-  signOf,
   writtenOf,
   type Exact,
   type Written,
@@ -20,6 +17,8 @@ import {
  * - `max`: the greatest value admitted.
  * - `exclusiveMax`: the value every value admitted is less than.
  * - `multipleOf`: admits only an integer multiple of it, `0.01` for a price. Greater than zero.
+ *
+ * Each has at most 1,024 digits and an exponent of -8,192 to 8,192.
  *
  * A bound is a {@link Decimal} and never a `number`, which holds neither `0.1` nor an integer
  * past 2^53: `decimalFromBigInt` makes one of an integer, and a parser's `parseDecimal` one of
@@ -36,7 +35,8 @@ export interface NumberConstraintOptions {
 /**
  * What is wrong with options that make no parser, as {@link numberOptionViolations} reports it:
  *
- * - `OUT_OF_RANGE`: `multipleOf` is zero or less, and a step is greater than zero.
+ * - `OUT_OF_RANGE`: an option has more than 1,024 digits or an exponent outside -8,192 to 8,192; or
+ *   `multipleOf` is zero or less, and a step is greater than zero.
  * - `CONFLICT`: {@link NumberOptionViolation.option} and {@link NumberOptionViolation.other}
  *   admit no value between them: `exclusiveMin` set with `min` or `exclusiveMax` with `max`, a
  *   lower bound is one or the other; the lower bound greater than the upper; the two bounds one
@@ -50,10 +50,10 @@ export interface NumberOptionViolation {
   /** What is wrong. */
   readonly rule: NumberOptionRule;
   /**
-   * The option at fault, named as the options object spells it: the exclusive bound of a side
-   * set twice, `multipleOf` where it is not positive or has no multiple within the bounds, the
-   * lower bound found above the upper, and the exclusive bound that excludes the one value the
-   * bounds are.
+   * The option at fault, named as the options object spells it: the exclusive bound of a side set
+   * twice, the option that is out of range, `multipleOf` where it has no multiple within the
+   * bounds, the lower bound found above the upper, and the exclusive bound that excludes the one
+   * value the bounds are.
    */
   readonly option: keyof NumberConstraintOptions;
   /** For `CONFLICT`: the option it admits no value with. Absent otherwise. */
@@ -94,6 +94,20 @@ export function settledBounds(options: NumberConstraintOptions): NumberConstrain
   return Object.freeze(settled);
 }
 
+const MOST_DIGITS = 1024;
+const BEYOND = 10n ** BigInt(MOST_DIGITS);
+const MOST_EXPONENT = 8192;
+
+/** What makes a bound too large to be one, in words, or `undefined` where nothing does. */
+function outOfSize({ unscaled, exponent }: Decimal): string | undefined {
+  if (unscaled >= BEYOND || unscaled <= -BEYOND) {
+    return `more than ${String(MOST_DIGITS)} digits`;
+  }
+  return Math.abs(exponent) > MOST_EXPONENT
+    ? `the exponent ${String(exponent)}, and one is -${String(MOST_EXPONENT)} to ${String(MOST_EXPONENT)}`
+    : undefined;
+}
+
 /** A decimal as a message shows it: its digits, and its exponent where it has one. */
 function shown(value: Decimal): string {
   return value.exponent === 0
@@ -102,17 +116,15 @@ function shown(value: Decimal): string {
 }
 
 /**
- * Every reason `options` admit no value, in the order they are judged: a lower bound set twice,
- * an upper bound set twice, a `multipleOf` that is not positive, and then, of a lower and an
- * upper bound each set once, the lower above the upper, the two one value that an exclusive
- * bound excludes, or no multiple of a positive `multipleOf` within them. Empty where
- * `numberParser` makes a parser of them.
+ * Every reason `options` admit no value, in the order they are judged: each option of too many
+ * digits or too large an exponent, and where there is one nothing else; a lower bound set twice, an
+ * upper bound set twice, a `multipleOf` that is not positive, and then, of a lower and an upper
+ * bound each set once, the lower above the upper, the two one value that an exclusive bound
+ * excludes, or no multiple of a positive `multipleOf` within them. Empty where `numberParser` makes
+ * a parser of them.
  *
  * Bounds that admit only fractions, a `min` of 0.2 under a `max` of 0.8, are no violation: a
  * read of an integer then refuses every value.
- *
- * No power of ten an option's exponent states is multiplied out, so options of any exponent are
- * judged at the cost of their digits.
  *
  * @returns a new array of frozen violations, which the caller may change
  * @throws TypeError if `options` is not an object, or a bound is set and is not a decimal: a
@@ -123,6 +135,18 @@ export function numberOptionViolations(
 ): NumberOptionViolation[] {
   const { min, exclusiveMin, max, exclusiveMax, multipleOf } = settledBounds(options);
   const violations: NumberOptionViolation[] = [];
+  for (const option of BOUNDS) {
+    const bound = options[option];
+    const size = bound === undefined ? undefined : outOfSize(bound);
+    if (size !== undefined) {
+      violations.push(
+        Object.freeze({ rule: 'OUT_OF_RANGE', option, message: `${option} has ${size}` }),
+      );
+    }
+  }
+  if (violations.length > 0) {
+    return violations;
+  }
   if (min !== undefined && exclusiveMin !== undefined) {
     violations.push(
       Object.freeze({
@@ -191,7 +215,7 @@ export function numberOptionViolations(
       lowerExclusive,
       exactOf(upper),
       upperExclusive,
-      stepOf(multipleOf),
+      exactOf(multipleOf),
     )
   ) {
     violations.push(
@@ -207,46 +231,17 @@ export function numberOptionViolations(
 }
 
 /**
- * A `multipleOf` as `unscaled` times ten to the power `exponent`, `unscaled` ending in no zero,
- * with the greater of the counts of twos and of fives among its factors: no power of ten past
- * that count changes what `unscaled` divides.
+ * The greatest power of ten that tells a multiple from any other value. A step of 1,024 digits is
+ * less than two to this power, so it has no more twos among its factors, nor fives, and a greater
+ * power of ten divides by it only where this one does.
  */
-interface Step {
-  readonly unscaled: bigint;
-  readonly exponent: bigint;
-  readonly twosFives: bigint;
-}
-
-/** How many times `factor` divides `value`, which is not zero. */
-function timesDivided(value: bigint, factor: bigint): bigint {
-  let count = 0n;
-  let rest = value;
-  while (rest % factor === 0n) {
-    rest /= factor;
-    count += 1n;
-  }
-  return count;
-}
-
-/** The step of a `multipleOf` that is greater than zero. */
-function stepOf(multipleOf: Decimal): Step {
-  const zeros = timesDivided(multipleOf.unscaled, 10n);
-  const unscaled = multipleOf.unscaled / 10n ** zeros;
-  const twos = timesDivided(unscaled, 2n);
-  const fives = timesDivided(unscaled, 5n);
-  return {
-    unscaled,
-    exponent: BigInt(multipleOf.exponent) + zeros,
-    twosFives: twos > fives ? twos : fives,
-  };
-}
+const MOST_PLACES = 3402n;
 
 /**
  * Whether `value` is an integer multiple of the step: whether the step's digits divide the
- * value's, once the two are at one exponent. It is decided by remainders, at the cost of the
- * value's digits and whatever its exponent.
+ * value's, once the two are at one exponent.
  */
-function isMultiple(value: Written, step: Step): boolean {
+function isMultiple(value: Written, step: Exact): boolean {
   if (value.digits === '') {
     return true;
   }
@@ -255,95 +250,31 @@ function isMultiple(value: Written, step: Step): boolean {
   if (places < 0n) {
     return false;
   }
-  const rest = remainder(value.digits, step.unscaled);
-  const needed = places < step.twosFives ? places : step.twosFives;
-  return (rest * powerOfTenModulo(needed, step.unscaled)) % step.unscaled === 0n;
-}
-
-/** Ten to the power `exponent`, which is not negative, modulo `modulus`, by squaring. */
-function powerOfTenModulo(exponent: bigint, modulus: bigint): bigint {
-  let result = 1n % modulus;
-  let base = 10n % modulus;
-  let rest = exponent;
-  while (rest > 0n) {
-    if ((rest & 1n) === 1n) {
-      result = (result * base) % modulus;
-    }
-    base = (base * base) % modulus;
-    rest >>= 1n;
-  }
-  return result;
+  const scale = 10n ** (places < MOST_PLACES ? places : MOST_PLACES);
+  return ((BigInt(value.digits) % step.unscaled) * scale) % step.unscaled === 0n;
 }
 
 /**
  * Whether an integer multiple of the step lies within the bounds, where the lower is less than
  * the upper, or equal to it with both inclusive.
- *
- * The three may be written with exponents far apart, a step of 3 under bounds of `1e1000000`, so
- * the multiples nearest the bounds are found from remainders and no quotient is formed.
  */
 function holdsMultiple(
   lower: Exact,
   lowerExclusive: boolean,
   upper: Exact,
   upperExclusive: boolean,
-  step: Step,
+  step: Exact,
 ): boolean {
-  const signLower = signOf(lower.unscaled);
-  const signUpper = signOf(upper.unscaled);
-  // Zero is a multiple of every step.
-  if (
-    (signLower < 0 && signUpper > 0) ||
-    (signLower === 0 && !lowerExclusive) ||
-    (signUpper === 0 && !upperExclusive)
-  ) {
-    return true;
-  }
-  // The bounds are on one side of zero, and are mirrored where it is the negative one: `lo` is
-  // zero or more, `up` is above zero, and `lo` is zero only where it is exclusive.
-  const mirrored = signUpper <= 0;
-  const lo = mirrored ? { unscaled: -upper.unscaled, exponent: upper.exponent } : lower;
-  const loExclusive = mirrored ? upperExclusive : lowerExclusive;
-  const up = mirrored ? { unscaled: -lower.unscaled, exponent: lower.exponent } : upper;
-  const upExclusive = mirrored ? lowerExclusive : upperExclusive;
-  const stepValue: Exact = { unscaled: step.unscaled, exponent: step.exponent };
-
-  // The least multiple above zero is the step itself.
-  const stepToUp = compareExact(stepValue, up);
-  if (stepToUp > 0 || (stepToUp === 0 && upExclusive)) {
-    return false;
-  }
-  const stepToLo = lo.unscaled === 0n ? 1 : compareExact(stepValue, lo);
-  if (stepToLo > 0 || (stepToLo === 0 && !loExclusive)) {
-    return true;
-  }
-  // The step is at most `lo`. Bounds whose leading digits are two places apart are further
-  // apart than nine times `lo`, and so than the step.
-  if (leadingPlace(up) - leadingPlace(lo) >= 2n) {
-    return true;
-  }
-  // The bounds are now within two places of each other, so one exponent for both costs no more
-  // than their digits; and the step, at most `lo`, is brought to it at the same cost where its
-  // exponent is the greater.
-  const boundsExponent = lo.exponent < up.exponent ? lo.exponent : up.exponent;
-  const loUnits = lo.unscaled * 10n ** (lo.exponent - boundsExponent);
-  const upUnits = up.unscaled * 10n ** (up.exponent - boundsExponent);
-  const exponent = step.exponent < boundsExponent ? step.exponent : boundsExponent;
-  const stepUnits = step.unscaled * 10n ** (step.exponent - exponent);
-  // Where the step's exponent is the lesser, by any distance, the bounds are counted in its
-  // units by their remainders alone.
-  const scale = powerOfTenModulo(boundsExponent - exponent, stepUnits);
-  const loRemainder = ((loUnits % stepUnits) * scale) % stepUnits;
-  const upRemainder = ((upUnits % stepUnits) * scale) % stepUnits;
-  // How far the first multiple admitted is above `lo`, and the last below `up`.
-  const aboveLo = loExclusive ? stepUnits - loRemainder : (stepUnits - loRemainder) % stepUnits;
-  const belowUp = upExclusive && upRemainder === 0n ? stepUnits : upRemainder;
-  return (
-    compareExact(
-      { unscaled: upUnits - loUnits, exponent: boundsExponent },
-      { unscaled: aboveLo + belowUp, exponent },
-    ) >= 0
-  );
+  // The three as integers of one place, the lowest of theirs.
+  const place = [lower.exponent, upper.exponent, step.exponent].reduce((a, b) => (a < b ? a : b));
+  const [low, high, size] = [lower, upper, step].map(
+    ({ unscaled, exponent }) => unscaled * 10n ** (exponent - place),
+  ) as [bigint, bigint, bigint];
+  // The greatest multiple the upper bound admits: the remainder has the sign of `high`.
+  const rest = high % size;
+  const below = rest < 0n ? high - rest - size : high - rest;
+  const greatest = upperExclusive && rest === 0n ? high - size : below;
+  return greatest > low || (greatest === low && !lowerExclusive);
 }
 
 /** The bounds and the step a parser judges a value by, prepared once. */
@@ -352,7 +283,7 @@ export interface Constraints {
   readonly lowerConstraint: 'MIN' | 'EXCLUSIVE_MIN';
   readonly upper?: Written;
   readonly upperConstraint: 'MAX' | 'EXCLUSIVE_MAX';
-  readonly step?: Step;
+  readonly step?: Exact;
 }
 
 /** The constraints of settled options that hold together, or `undefined` where none is set. */
@@ -367,7 +298,7 @@ export function constraintsOf(options: NumberConstraintOptions): Constraints | u
     lowerConstraint: options.exclusiveMin === undefined ? 'MIN' : 'EXCLUSIVE_MIN',
     ...(upper === undefined ? {} : { upper: writtenOf(exactOf(upper)) }),
     upperConstraint: options.exclusiveMax === undefined ? 'MAX' : 'EXCLUSIVE_MAX',
-    ...(options.multipleOf === undefined ? {} : { step: stepOf(options.multipleOf) }),
+    ...(options.multipleOf === undefined ? {} : { step: exactOf(options.multipleOf) }),
   };
 }
 
