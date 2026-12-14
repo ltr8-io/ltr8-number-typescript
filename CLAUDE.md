@@ -209,18 +209,21 @@ Each is easy to break silently; the test that holds it is named.
   say what limit it was read under, is held to 1,024 (`length.test.ts`).
 - **Equal values read equal, and a form keeps what was written** (`grammar.test.ts`,
   `values.test.ts`).
-- **A bound and a step judge the exact value of the text**, never the binary64 it rounds to, so the
-  five reads of one text agree (`constraints.test.ts`).
+- **A bound and a step judge the exact value of the text**, never the float it rounds to, so the
+  reads of one text agree (`constraints.test.ts`, `float.test.ts`).
 - **A hostile exponent builds no large integer**: `1e999999999` is judged by its digits and its
-  exponent (`constraints.test.ts`, `refusal.test.ts`).
+  exponent, and `0x1p999999999` by its size (`constraints.test.ts`, `refusal.test.ts`,
+  `float.test.ts`).
 - **A read answers its value or its refusal, and never the host's error**, whatever the text's
   length (`length.test.ts`).
 - **Every limit is one that every host holds with no code of its own.** A bound or a step has at
   most 1,024 digits and an exponent of -8,192 to 8,192, and one past either makes no parser
   (`constraints.test.ts`). A higher limit is not a figure to change alone: where it needs a chunked
   read, or a rule for one host, it is too high.
-- **A read loses nothing silently**: only `parseNumber` rounds, and a value past the target is
-  `RANGE` (`parser.test.ts`).
+- **Only the four reads of a float round**: `parseNumber`, `parseBinary32`, `parseHexFloat` and
+  `parseHexFloat32`, each to the nearest, which past the greatest is an infinity. With
+  `refuseOverflow` a finite text that rounds to one is `RANGE`, as an integer past its target always
+  is (`parser.test.ts`, `float.test.ts`).
 - **A scan gives back nothing it took**: `1.` refuses, and does not end at the `1`
   (`scan.test.ts`).
 - **A binary32 is rounded twice**, to the binary64 and then by `Math.fround`, which the hub's
