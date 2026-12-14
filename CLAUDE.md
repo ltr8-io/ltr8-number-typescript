@@ -176,8 +176,8 @@ publisher fails its last step with E401.
 - Functions over plain data.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
   "no longer". An edit deletes the comments it makes untrue.
-- `src/index.ts` is the whole surface, an explicit list, and the one place a comment says what:
-  what a caller may pass and what comes back.
+- `src/index.ts` is the whole surface, an explicit list. Its comment, and that of each exported
+  declaration, says what: what a caller may pass and what comes back.
 - A behaviour is pinned by a test that asserts results exactly, and a fix's test is shown to fail
   without the fix.
 - No literal control, BOM, NEL, LS or PS character and no lone surrogate in source or tests:
@@ -202,9 +202,11 @@ Each is easy to break silently; the test that holds it is named.
 - **A text of a length the grammar does not admit is refused before any of it is read as a number**,
   by every read but a scan, as a constraint and never as a syntax error. `minLength` and `maxLength`
   count the text's UTF-8 bytes, so that every port refuses the same texts, and `maxLength` is 1 to
-  1,024, 128 by default. Only a text whose count of units does not tell is counted, and no further
-  than the limit. `parseBigInt` holds `maxLength` on the digits of an integer it reads from a
-  decimal too, before the integer is made. `README.md` states the figures (`length.test.ts`).
+  1,024, 128 by default. A text is counted no further than the answer needs (`utf8-length.test.ts`).
+  `README.md` states the figures (`length.test.ts`).
+- **A short text makes no long number**: `parseDecimal`, and `parseBigInt` of a decimal, hold
+  `maxLength` on the digits of the value written out too, before it is made. A form, which does not
+  say what limit it was read under, is held to 1,024 (`length.test.ts`).
 - **Equal values read equal, and a form keeps what was written** (`grammar.test.ts`,
   `values.test.ts`).
 - **A bound and a step judge the exact value of the text**, never the binary64 it rounds to, so the
@@ -225,8 +227,8 @@ Each is easy to break silently; the test that holds it is named.
   `docs/differences.md` lists. `test/hub/number.test.ts` reads that list and holds the port to it, and
   holds the answer to be a binary32, so
   `scripts/fetch-references.sh` fetches the page beside the suite.
-- **A refusal as data is the one the error carries**, of the functions and of a parser alike: the
-  error is made from the data (`refusal.test.ts`).
+- **A refusal as data is the one the error carries**, of the functions and of a parser alike
+  (`refusal.test.ts`).
 - **What a message quotes of a refused text is safe to log**: at most 40 code points, with controls,
   format characters, line separators and lone surrogates escaped (`quoting.test.ts`,
   `syntax-error.test.ts`).
