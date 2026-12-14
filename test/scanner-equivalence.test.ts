@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { NumberSyntaxError } from '../src/index.js';
+import { numberParser, NumberSyntaxError } from '../src/index.js';
 import type {
   ComplexForm,
   ExponentPart,
-  HexFloatForm,
   NumberForm,
   NumberSign,
   RationalForm,
@@ -24,6 +23,8 @@ import { ALL_ON, everyString, seeded, show } from './grammars.js';
  *
  * Where a change to the grammar makes these disagree on purpose, the oracle is changed first.
  */
+const PARSER = numberParser({ grammar: ALL_ON });
+
 const DIGITS = '[0-9](?:_?[0-9])*';
 const DECIMAL_NATURAL = '0|[1-9](?:_?[0-9])*';
 const HEX_DIGITS = '[0-9A-Fa-f](?:_?[0-9A-Fa-f])*';
@@ -132,17 +133,21 @@ function oracleParse(text: string): NumberForm | undefined {
   return undefined;
 }
 
-function oracleHexFloat(text: string): HexFloatForm | undefined {
+/** The value of a hexadecimal float, which the library gives no form. */
+function oracleHexFloat(text: string): number | undefined {
   const found = groups(HEX_FLOAT_WITH_INTEGER, text) ?? groups(HEX_FLOAT_NO_INTEGER, text);
   if (found === undefined) {
     return undefined;
   }
-  return {
-    ...sign(found.sign),
-    ...(found.intpart === undefined ? {} : { integerDigits: found.intpart }),
-    ...(found.frac === undefined ? {} : { fractionDigits: found.frac }),
-    exponent: { ...sign(found.expsign), digits: found.expdigits ?? '' },
-  };
+  const plain = (digits: string | undefined): string => (digits ?? '').replaceAll('_', '');
+  const fraction = plain(found.frac);
+  // The texts are short, so that the digits are a number exactly and the one rounding is the last.
+  const mantissa = Number.parseInt(plain(found.intpart) + fraction, 16);
+  const stated = Number(plain(found.expdigits)) * (found.expsign === '-' ? -1 : 1);
+  const exponent = stated - 4 * fraction.length;
+  const least = Math.max(exponent, -1074);
+  const magnitude = mantissa === 0 ? 0 : mantissa * 2 ** least * 2 ** (exponent - least);
+  return found.sign === '-' ? -magnitude : magnitude;
 }
 
 function oracleRational(text: string): RationalForm | undefined {
@@ -298,8 +303,8 @@ function disagreements(texts: Iterable<string>): string[] {
         'HexFloat',
         oracleHexFloat(text),
         HEX_FLOAT_PRODUCTION,
-        ALL_ON.parseHexFloat,
-        ALL_ON.tryParseHexFloat,
+        PARSER.parseHexFloat,
+        PARSER.tryParseHexFloat,
         ALL_ON.isHexFloat,
       ],
       [

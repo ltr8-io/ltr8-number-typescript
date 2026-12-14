@@ -29,6 +29,7 @@ import {
 
 const json = numberParser({ grammar: JSON_NUMBER_GRAMMAR });
 json.parseNumber('0.1'); // 0.1, the nearest binary64
+json.parseNumber('1e999'); // Infinity, the nearest too
 json.parseBigInt('123456789012345678901234567890'); // 123456789012345678901234567890n
 json.parseDecimal('0.10'); // { unscaled: 10n, exponent: -2 }
 json.tryParseSafeInteger('9007199254740993'); // undefined: no number holds it exactly
@@ -37,10 +38,11 @@ decimalText(json.parseDecimal('0.10')); // '0.10'
 compareDecimals(json.parseDecimal('1.0'), json.parseDecimal('1')); // 0
 ```
 
-A parser's five reads are `parseSafeInteger`, `parseInt64`, `parseNumber`, `parseBigInt` and
-`parseDecimal`. Nothing is lost silently: a read refuses what its target does not hold, and only
-`parseNumber` rounds. Bounds and a step judge the exact value the text writes, never the binary64
-it rounds to:
+A parser's reads of a number are `parseSafeInteger`, `parseInt64`, `parseBigInt` and
+`parseDecimal`, which answer the value exactly or refuse it, and `parseNumber` and `parseBinary32`,
+which round to a [float](#a-float). `parseHexFloat` and `parseHexFloat32` round a hexadecimal float,
+`0x1.8p3`, which is no number to the other reads. Bounds and a step judge the exact value the text
+writes, never the float it rounds to:
 
 ```ts
 const cents = numberParser({
@@ -73,23 +75,63 @@ JSON_NUMBER_GRAMMAR.scan('[12,3]', 1); // 3: where the number that begins at 1 e
 Every switch is off where it is not given, which is `JSON_NUMBER_GRAMMAR`. A grammar also takes
 `minLength` and `maxLength`, which the text's own length is held to. `maxLength` is 128 where it is
 not given ([How long a text may be](#how-long-a-text-may-be)). Beside `parse`, a grammar
-reads three forms no `number` is, whatever its switches: `parseHexFloat`, `parseRational` and
-`parseComplex`. `parseBinary32` answers the binary32 nearest the binary64 nearest the value,
-which the hub lists among its
-[differences](https://github.com/ltr8-io/ltr8-number/blob/main/docs/differences.md).
+reads two forms no `number` is, whatever its switches: `parseRational` and `parseComplex`.
+`isHexFloat` answers whether a text is a hexadecimal float, which has no form: a parser reads its
+value.
+
+## A float
+
+| Read              | Takes                        | Answers the nearest |
+| ----------------- | ---------------------------- | ------------------- |
+| `parseNumber`     | a `number`                   | binary64            |
+| `parseBinary32`   | a `number`                   | binary32            |
+| `parseHexFloat`   | a hexadecimal float, `0x1p3` | binary64            |
+| `parseHexFloat32` | a hexadecimal float, `0x1p3` | binary32            |
+
+Each answers a `number`, the float nearest the text's value, ties to even. Past the greatest float
+that is an infinity, and below half the least a zero. A parser given `refuseOverflow` refuses a
+finite text that rounds to an infinity, as `RANGE`. It refuses no zero, and not `.inf`, which says
+what it is:
+
+```ts
+const finite = numberParser({ grammar: JSON_NUMBER_GRAMMAR, refuseOverflow: true });
+finite.numberRefusal('1e999'); // { reason: 'RANGE', index: 0 }
+finite.parseNumber('1e-400'); // 0
+finite.parseHexFloat('0x1.8p3'); // 12
+```
+
+A `max` is no substitute for it. A bound judges the text's value, so a `max` past the greatest float
+still admits an infinity: under a `max` of 1e400, `1e350` is read as `Infinity`.
+
+A binary32 is rounded twice, to the nearest binary64 and that to the nearest binary32, which the hub
+lists among its
+[differences](https://github.com/ltr8-io/ltr8-number/blob/main/docs/differences.md). So a few texts
+beside the point halfway between two binary32 values read as the other of the two. At the greatest
+binary32 the other is an infinity: a few texts just below 2^128 - 2^103 read as `Infinity`, or are
+`RANGE` under `refuseOverflow`.
+
+The library reads to a binary64 and to a binary32, and to no other format of IEEE 754. A binary128
+and a binary256, `float128` and `float256`, are not supported. That is a decision on what the
+library is for. Both are rare in data interchange, and call for handling of the caller's own. None
+of the languages that the library is written in, or is next to be, has a stable built-in type for
+either: Java, TypeScript, Rust, Go and Python.
+
+In place of them, the form of a number holds its text whole, whatever its exponent. Its exact
+decimal does not cover the range: it has at most 1,024 digits written out, where a binary128 goes to
+about 1.19e4932.
 
 ## What it refuses
 
 A text refused is a `NumberSyntaxError`, a `SyntaxError`, with a `reason` and an `index` in UTF-16
 units, as `String.prototype.at` takes it:
 
-| `reason`        | What is wrong                                              |
-| --------------- | ---------------------------------------------------------- |
-| `CHARACTER`     | a character no text of the form continues with             |
-| `END`           | the text ends before its form is complete: `-`, `1.`, `0x` |
-| `DECIMAL`       | a decimal read as an integer                               |
-| `SPECIAL_VALUE` | `.nan` or an infinity read to a target that has none       |
-| `RANGE`         | a value the target does not hold                           |
+| `reason`        | What is wrong                                                                          |
+| --------------- | -------------------------------------------------------------------------------------- |
+| `CHARACTER`     | a character no text of the form continues with                                         |
+| `END`           | the text ends before its form is complete: `-`, `1.`, `0x`                             |
+| `DECIMAL`       | a decimal read as an integer                                                           |
+| `SPECIAL_VALUE` | `.nan` or an infinity read to a target that has none                                   |
+| `RANGE`         | an integer the target does not hold, or, with `refuseOverflow`, a float that overflows |
 
 A grammar refuses with the first two only. A text of a length the grammar does not admit, or a value
 that a parser's options refuse, is a `NumberConstraintError`, a `RangeError`, with the `constraint`
@@ -100,7 +142,7 @@ and a `tryParse` throws nothing, whatever it is given.
 
 | What is read                                                                  | Default | At most | Counted in                                                                                                              |
 | ----------------------------------------------------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
-| A number, rational, complex number or hex float                               | 128     | 1,024   | UTF-8 bytes of the text, every sign, point, separator and letter among them                                             |
+| A number, rational, complex number or hexadecimal float                       | 128     | 1,024   | UTF-8 bytes of the text, every sign, point, separator and letter among them                                             |
 | An integer read from a decimal, by `parseBigInt` with `allowIntegralDecimals` | 128     | 1,024   | UTF-8 bytes of the text, and then digits of the integer, those an exponent adds among them: `1e128` has 129             |
 | A decimal, by `parseDecimal`                                                  | 128     | 1,024   | UTF-8 bytes of the text, and then digits of the decimal written out with no exponent: `1e128` has 129, and `1e-128` too |
 
@@ -121,7 +163,7 @@ It bounds the work a text costs and not the value, which `max` does.
 An exponent makes a long number of a short text, which is why an exact integer and an exact decimal
 are held to the limit on their digits too. The message then says `is a number of more digits than
 maxLength, 128`. So `decimalText` writes a decimal read from `1e127` in 128 digits, and none read
-from an exponent in more. `parseNumber` rounds, and reads `1e200` and `1e-200`. A form keeps its
+from an exponent in more. A read of a float rounds, and reads `1e200` and `1e-200`. A form keeps its
 exponent as it is written, and `numberFormToDecimal` and `complexFormToComplex` throw a `RangeError`
 for a decimal of more than 1,024 digits.
 

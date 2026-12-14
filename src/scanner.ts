@@ -1,7 +1,6 @@
 import type {
   ComplexForm,
   ExponentPart,
-  HexFloatForm,
   NumberForm,
   NumberRadix,
   NumberSign,
@@ -235,7 +234,7 @@ function pointLeading(t: string, at: number, g: Switches, signed: boolean): numb
 // -- The forms read only through their own entry points ---------------------------------------
 
 /**
- * `hex-float`. Its `0x` and its leading point are the form's own, and no switch governs either.
+ * `hex-float`. Its `0x` and its leading point are its own, and no switch governs either.
  */
 export function hexFloat(t: string, at: number, g: Switches): number {
   let i = word(t, leadSign(t, at, g), '0x');
@@ -257,28 +256,6 @@ export function hexFloat(t: string, at: number, g: Switches): number {
     return ~i;
   }
   return digits(t, sign(t, i + 1), 10, g);
-}
-
-/**
- * `binary32 = number / hex-float`, of the whole text from `at`: its end where either rule reads
- * all of it, and otherwise `~i` at the end of the longer prefix either rule begins with. The two
- * read no text in common, since a hex float's `p` is no digit of a based integer.
- */
-export function binary32(t: string, at: number, g: Switches): number {
-  const asNumber = number(t, at, g);
-  if (asNumber === t.length) {
-    return asNumber;
-  }
-  const asHexFloat = hexFloat(t, at, g);
-  if (asHexFloat === t.length) {
-    return asHexFloat;
-  }
-  return ~Math.max(stopped(asNumber), stopped(asHexFloat));
-}
-
-/** The index a rule that read part of a text stopped at: its end, or where it refused. */
-function stopped(result: number): number {
-  return result < 0 ? ~result : result;
 }
 
 /** `rational = [lead-sign] decimal-natural "/" denominator`. */
@@ -334,7 +311,7 @@ const RADIX_NAMES: Readonly<Record<2 | 8 | 16, NumberRadix>> = {
   2: 'BINARY',
 };
 
-/** The exponent whose `e` or `p` is at `at`, and which ends the text. */
+/** The exponent whose `e` is at `at`, and which ends the text. */
 function exponentAt(t: string, at: number): ExponentPart {
   const from = sign(t, at + 1);
   return Object.freeze({ ...(from > at + 1 ? signAt(t, at + 1) : {}), digits: t.slice(from) });
@@ -373,25 +350,6 @@ export function numberForm(t: string, g: Switches): NumberForm {
   }
   const exponent = i < t.length ? { exponent: exponentAt(t, i) } : {};
   return Object.freeze({ kind: 'FLOAT', ...signed, ...integerPart, ...fraction, ...exponent });
-}
-
-/** The form of `t`, which {@link hexFloat} has read in full. */
-export function hexFloatForm(t: string, g: Switches): HexFloatForm {
-  const signed = signAt(t, 0);
-  let i = (signed.sign === undefined ? 0 : 1) + 2;
-  let integer: { readonly integerDigits?: string } = {};
-  if (!is(t, i, POINT)) {
-    const end = digits(t, i, 16, g);
-    integer = { integerDigits: t.slice(i, end) };
-    i = end;
-  }
-  let fraction: { readonly fractionDigits?: string } = {};
-  if (is(t, i, POINT)) {
-    const end = digits(t, i + 1, 16, g);
-    fraction = { fractionDigits: t.slice(i + 1, end) };
-    i = end;
-  }
-  return Object.freeze({ ...signed, ...integer, ...fraction, exponent: exponentAt(t, i) });
 }
 
 /** The form of `t`, which {@link rational} has read in full. */

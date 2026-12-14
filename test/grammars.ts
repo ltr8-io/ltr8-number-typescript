@@ -1,4 +1,9 @@
-import { numberGrammar, type NumberGrammar } from '../src/index.js';
+import {
+  numberGrammar,
+  numberParser,
+  type NumberGrammar,
+  type NumberParser,
+} from '../src/index.js';
 
 /** JSON's grammar of the longest texts there may be, for long texts and large exponents. */
 export const JSON_LONGEST: NumberGrammar = numberGrammar({ maxLength: 1024 });
@@ -39,10 +44,23 @@ export function grammarOf(mask: number): NumberGrammar {
   });
 }
 
-/** The four entry points, each as "the form, or `undefined`", so that one loop compares all. */
+const PARSERS = new WeakMap<NumberGrammar, NumberParser>();
+
+/** The parser of a grammar with no other option, made once. */
+function parserOf(grammar: NumberGrammar): NumberParser {
+  const parser = PARSERS.get(grammar) ?? numberParser({ grammar });
+  PARSERS.set(grammar, parser);
+  return parser;
+}
+
+/**
+ * The reads of a form, and of a hexadecimal float's value, each as "what it reads, or `undefined`",
+ * so that one loop compares all.
+ */
 export const ENTRY_POINTS = {
   PARSE: (grammar: NumberGrammar, text: string): unknown => grammar.tryParse(text),
-  HEX_FLOAT: (grammar: NumberGrammar, text: string): unknown => grammar.tryParseHexFloat(text),
+  HEX_FLOAT: (grammar: NumberGrammar, text: string): unknown =>
+    parserOf(grammar).tryParseHexFloat(text),
   RATIONAL: (grammar: NumberGrammar, text: string): unknown => grammar.tryParseRational(text),
   COMPLEX: (grammar: NumberGrammar, text: string): unknown => grammar.tryParseComplex(text),
 } as const;
@@ -56,6 +74,9 @@ export type EntryPoint = keyof typeof ENTRY_POINTS;
 export function show(value: unknown): string {
   if (value === undefined) {
     return 'undefined';
+  }
+  if (typeof value === 'number') {
+    return Object.is(value, -0) ? '-0' : String(value);
   }
   if (typeof value !== 'object' || value === null) {
     return JSON.stringify(value);

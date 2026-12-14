@@ -28,11 +28,11 @@ function all(options: NumberConstraintOptions): NumberParser {
   return numberParser({ grammar: ALL_ON, allowIntegralDecimals: true, ...options });
 }
 
-type Target = 'SAFE_INTEGER' | 'INT64' | 'NUMBER' | 'BIGINT' | 'DECIMAL';
+type Target = 'SAFE_INTEGER' | 'INT64' | 'NUMBER' | 'BINARY32' | 'BIGINT' | 'DECIMAL';
 
-const TARGETS: readonly Target[] = ['SAFE_INTEGER', 'INT64', 'NUMBER', 'BIGINT', 'DECIMAL'];
-const WIDE: readonly Target[] = ['NUMBER', 'BIGINT', 'DECIMAL'];
-const FRACTIONAL: readonly Target[] = ['NUMBER', 'DECIMAL'];
+const WIDE: readonly Target[] = ['NUMBER', 'BINARY32', 'BIGINT', 'DECIMAL'];
+const TARGETS: readonly Target[] = ['SAFE_INTEGER', 'INT64', ...WIDE];
+const FRACTIONAL: readonly Target[] = ['NUMBER', 'BINARY32', 'DECIMAL'];
 
 type Reads = readonly [(text: string) => unknown, (text: string) => unknown];
 
@@ -40,6 +40,7 @@ const READS: Readonly<Record<Target, (parser: NumberParser) => Reads>> = {
   SAFE_INTEGER: (parser) => [parser.parseSafeInteger, parser.tryParseSafeInteger],
   INT64: (parser) => [parser.parseInt64, parser.tryParseInt64],
   NUMBER: (parser) => [parser.parseNumber, parser.tryParseNumber],
+  BINARY32: (parser) => [parser.parseBinary32, parser.tryParseBinary32],
   BIGINT: (parser) => [parser.parseBigInt, parser.tryParseBigInt],
   DECIMAL: (parser) => [parser.parseDecimal, parser.tryParseDecimal],
 };
@@ -278,13 +279,20 @@ describe('the constraints', () => {
   });
 
   it("come after the text's own refusal", () => {
-    const bounded = numberParser({ grammar: JSON_NUMBER_GRAMMAR, min: d('10'), max: d('20') });
+    const bounded = numberParser({
+      grammar: JSON_NUMBER_GRAMMAR,
+      refuseOverflow: true,
+      min: d('10'),
+      max: d('20'),
+    });
     expect(verdict(bounded, 'INT64', '1.5')).toBe('DECIMAL at 1');
     expect(verdict(bounded, 'SAFE_INTEGER', '1.5')).toBe('DECIMAL at 1');
     expect(verdict(bounded, 'INT64', '9223372036854775808')).toBe('RANGE at 0');
     expect(verdict(bounded, 'SAFE_INTEGER', '9007199254740992')).toBe('RANGE at 0');
     expect(verdict(bounded, 'INT64', '9007199254740992')).toBe('MAX');
     expect(verdict(bounded, 'NUMBER', '1e400')).toBe('RANGE at 0');
+    expect(verdict(bounded, 'BINARY32', '-1e40')).toBe('RANGE at 0');
+    expect(verdict(bounded, 'NUMBER', '1e40')).toBe('MAX');
     expect(verdict(bounded, 'DECIMAL', '1e2147483649')).toBe('MAX_LENGTH');
     expect(verdict(bounded, 'INT64', '1x')).toBe('CHARACTER at 1');
   });
@@ -656,6 +664,7 @@ describe("a parser's options", () => {
     expect(parser.options).toStrictEqual({
       grammar: JSON_NUMBER_GRAMMAR,
       allowIntegralDecimals: false,
+      refuseOverflow: false,
       exclusiveMin: { unscaled: 0n, exponent: 0 },
       max: { unscaled: 150n, exponent: -2 },
       multipleOf: { unscaled: 25n, exponent: -2 },

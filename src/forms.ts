@@ -8,8 +8,8 @@ export type SpecialValueKind = 'NAN' | 'INFINITY';
 export type NumberRadix = 'HEX' | 'OCTAL' | 'BINARY';
 
 /**
- * An exponent, `( "e" / "E" ) [sign] digits`, or a hex float's, `( "p" / "P" ) [sign] digits`:
- * its sign where one is written, and its decimal digits as written, separators included.
+ * An exponent, `( "e" / "E" ) [sign] digits`: its sign where one is written, and its digits as
+ * written, separators included.
  */
 export interface ExponentPart {
   readonly sign?: NumberSign;
@@ -70,17 +70,6 @@ export interface RationalForm {
   readonly sign?: NumberSign;
   readonly numerator: string;
   readonly denominator: string;
-}
-
-/**
- * `hex-float`: the hexadecimal digits before and after the point, at most one of them absent,
- * and the exponent, which is required, is a power of two and is written in decimal digits.
- */
-export interface HexFloatForm {
-  readonly sign?: NumberSign;
-  readonly integerDigits?: string;
-  readonly fractionDigits?: string;
-  readonly exponent: ExponentPart;
 }
 
 /**

@@ -3,8 +3,8 @@ import { ALL_ON } from './grammars.js';
 
 /**
  * The grammar with every switch on: each of the four alternatives of `number` with its parts as
- * written, what is no number, the three forms read only through their own entry points, and a
- * binary32's value.
+ * written, what is no number, the two forms read only through their own entry points, and what is a
+ * hexadecimal float.
  */
 const parse = ALL_ON.tryParse;
 
@@ -226,7 +226,6 @@ describe('what is no number', () => {
     expect(parse(42 as unknown as string)).toBeUndefined();
     expect(parse(undefined as unknown as string)).toBeUndefined();
     expect(ALL_ON.isHexFloat(null as unknown as string)).toBe(false);
-    expect(ALL_ON.tryParseHexFloat(1 as unknown as string)).toBeUndefined();
     expect(ALL_ON.tryParseRational({} as unknown as string)).toBeUndefined();
     expect(ALL_ON.tryParseComplex([] as unknown as string)).toBeUndefined();
   });
@@ -242,42 +241,12 @@ describe('equal values written differently', () => {
 });
 
 describe('a hex float', () => {
-  it('is the digits before and after its point, and its exponent', () => {
-    expect(ALL_ON.tryParseHexFloat('0x1.8p3')).toStrictEqual({
-      integerDigits: '1',
-      fractionDigits: '8',
-      exponent: { digits: '3' },
-    });
-  });
-
-  it('may have no digit before its point, or no point', () => {
-    expect(ALL_ON.tryParseHexFloat('0x.8p1')).toStrictEqual({
-      fractionDigits: '8',
-      exponent: { digits: '1' },
-    });
-    expect(ALL_ON.tryParseHexFloat('0xAbp1')).toStrictEqual({
-      integerDigits: 'Ab',
-      exponent: { digits: '1' },
-    });
-  });
-
-  it('keeps its sign, the sign of its exponent and its separators', () => {
-    expect(ALL_ON.tryParseHexFloat('-0x1p-1074')).toStrictEqual({
-      sign: 'MINUS',
-      integerDigits: '1',
-      exponent: { sign: 'MINUS', digits: '1074' },
-    });
-    expect(ALL_ON.tryParseHexFloat('+0x1_0.0_1P+1_0')).toStrictEqual({
-      sign: 'PLUS',
-      integerDigits: '1_0',
-      fractionDigits: '0_1',
-      exponent: { sign: 'PLUS', digits: '1_0' },
-    });
-  });
-
-  it.each(['0x1.8p3', '0x.8p1', '-0x1p-1074', '0x1P3'])('%s is one', (text) => {
-    expect(ALL_ON.isHexFloat(text)).toBe(true);
-  });
+  it.each(['0x1.8p3', '0x.8p1', '-0x1p-1074', '0x1P3', '0xAbp1', '+0x1_0.0_1P+1_0', '0x1p99999'])(
+    '%s is one',
+    (text) => {
+      expect(ALL_ON.isHexFloat(text)).toBe(true);
+    },
+  );
 
   // A based integer has no exponent; a decimal float has no prefix; the prefix is lower case; a
   // digit follows a point; the exponent is in decimal digits; and there is no suffix.
@@ -285,54 +254,8 @@ describe('a hex float', () => {
     '%s is none',
     (text) => {
       expect(ALL_ON.isHexFloat(text)).toBe(false);
-      expect(ALL_ON.tryParseHexFloat(text)).toBeUndefined();
     },
   );
-});
-
-describe('a binary32', () => {
-  const bits = (value: number): string => {
-    // Writing the bits rounds, so that the value is a binary32 already is asked first.
-    expect(value).toBe(Math.fround(value));
-    const view = new DataView(new ArrayBuffer(4));
-    view.setFloat32(0, value);
-    return view.getUint32(0).toString(16).padStart(8, '0');
-  };
-
-  it.each([
-    ['1', '3f800000'],
-    ['-0', '80000000'],
-    ['0.1', '3dcccccd'],
-    ['0x1.8p3', '41400000'],
-    ['0x1F', '41f80000'],
-    ['1_000.5', '447a2000'],
-    ['1e39', '7f800000'],
-    ['-1e-46', '80000000'],
-    ['-.inf', 'ff800000'],
-  ])('reads %s as the nearest, %s', (text, expected) => {
-    expect(bits(ALL_ON.parseBinary32(text))).toBe(expected);
-  });
-
-  it('reads .nan as NaN', () => {
-    expect(ALL_ON.parseBinary32('.nan')).toBeNaN();
-  });
-
-  // Through the nearest binary64, which is the point halfway between two binary32 values.
-  it.each([
-    ['0x1.000001000000001p0', '3f800000'],
-    ['1.0000000596046447753906251', '3f800000'],
-  ])('rounds %s twice, to %s', (text, expected) => {
-    expect(bits(ALL_ON.parseBinary32(text))).toBe(expected);
-  });
-
-  it('is refused at the end of the longer prefix a number or a hex float begins with', () => {
-    expect(ALL_ON.binary32Refusal('0x1p')).toStrictEqual({ reason: 'END', index: 4 });
-    expect(ALL_ON.binary32Refusal('0x1p0f')).toStrictEqual({ reason: 'CHARACTER', index: 5 });
-    expect(ALL_ON.binary32Refusal('1f')).toStrictEqual({ reason: 'CHARACTER', index: 1 });
-    expect(ALL_ON.isBinary32(null as unknown as string)).toBe(false);
-    expect(ALL_ON.tryParseBinary32(1 as unknown as string)).toBeUndefined();
-    expect(() => ALL_ON.parseBinary32(1 as unknown as string)).toThrow(TypeError);
-  });
 });
 
 describe('a rational', () => {
@@ -431,9 +354,6 @@ describe('every form', () => {
     const float = parse('1.5e3');
     expect(Object.isFrozen(float)).toBe(true);
     expect(float?.kind === 'FLOAT' && Object.isFrozen(float.exponent)).toBe(true);
-    const hexFloat = ALL_ON.tryParseHexFloat('0x1p3');
-    expect(Object.isFrozen(hexFloat)).toBe(true);
-    expect(Object.isFrozen(hexFloat?.exponent)).toBe(true);
     expect(Object.isFrozen(ALL_ON.tryParseRational('1/2'))).toBe(true);
     expect(Object.isFrozen(ALL_ON.tryParseComplex('3+4i'))).toBe(true);
   });

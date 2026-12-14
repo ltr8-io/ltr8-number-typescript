@@ -61,10 +61,10 @@ describe('a refusal of a grammar', () => {
     expect(refused(() => ALL_ON.parseComplex('3 4i'))).toEqual(['CHARACTER', 1]);
     expect(refused(() => ALL_ON.parseComplex('3+4'))).toEqual(['END', 3]);
     expect(refused(() => ALL_ON.parseComplex('3+4ii'))).toEqual(['CHARACTER', 4]);
-    expect(refused(() => ALL_ON.parseHexFloat('0x1.p0'))).toEqual(['CHARACTER', 4]);
-    expect(refused(() => ALL_ON.parseHexFloat('0x1'))).toEqual(['END', 3]);
-    expect(refused(() => ALL_ON.parseHexFloat('0X1p0'))).toEqual(['CHARACTER', 1]);
-    expect(refused(() => ALL_ON.parseHexFloat('1p0'))).toEqual(['CHARACTER', 0]);
+    expect(refused(() => PARSER.parseHexFloat('0x1.p0'))).toEqual(['CHARACTER', 4]);
+    expect(refused(() => PARSER.parseHexFloat('0x1'))).toEqual(['END', 3]);
+    expect(refused(() => PARSER.parseHexFloat('0X1p0'))).toEqual(['CHARACTER', 1]);
+    expect(refused(() => PARSER.parseHexFloat32('1p0'))).toEqual(['CHARACTER', 0]);
   });
 
   it('names a character of another script by its place in UTF-16 units', () => {
@@ -77,10 +77,6 @@ describe('a refusal of a grammar', () => {
     expect(ALL_ON.parse('12')).toStrictEqual({ kind: 'INTEGER', digits: '12' });
     expect(ALL_ON.parseRational('1/2')).toStrictEqual({ numerator: '1', denominator: '2' });
     expect(ALL_ON.parseComplex('4i')).toStrictEqual({ imaginaryMagnitude: '4' });
-    expect(ALL_ON.parseHexFloat('0x1p3')).toStrictEqual({
-      integerDigits: '1',
-      exponent: { digits: '3' },
-    });
   });
 });
 
@@ -107,7 +103,8 @@ describe('NumberSyntaxError', () => {
     expect(refusal(() => PARSER.parseSafeInteger('.inf')).message).toBe(
       '".inf" is a special value, which the target does not hold',
     );
-    expect(refusal(() => PARSER.parseNumber('1e400')).message).toBe(
+    const finite = numberParser({ grammar: ALL_ON, refuseOverflow: true });
+    expect(refusal(() => finite.parseNumber('1e400')).message).toBe(
       '"1e400" is outside the range the target holds',
     );
   });
@@ -190,12 +187,14 @@ describe('an argument that is not a string', () => {
   it('is a TypeError to every parse', () => {
     const parses: readonly ((text: string) => unknown)[] = [
       ALL_ON.parse,
-      ALL_ON.parseHexFloat,
       ALL_ON.parseRational,
       ALL_ON.parseComplex,
       JSON_NUMBER_GRAMMAR.parse,
       PARSER.parseSafeInteger,
       PARSER.parseNumber,
+      PARSER.parseBinary32,
+      PARSER.parseHexFloat,
+      PARSER.parseHexFloat32,
       PARSER.parseBigInt,
       PARSER.parseDecimal,
       intParser.parseBigInt,
@@ -210,12 +209,14 @@ describe('an argument that is not a string', () => {
   it('is undefined to every tryParse, which throws nothing', () => {
     const tries: readonly ((text: string) => unknown)[] = [
       ALL_ON.tryParse,
-      ALL_ON.tryParseHexFloat,
       ALL_ON.tryParseRational,
       ALL_ON.tryParseComplex,
       JSON_NUMBER_GRAMMAR.tryParse,
       PARSER.tryParseSafeInteger,
       PARSER.tryParseNumber,
+      PARSER.tryParseBinary32,
+      PARSER.tryParseHexFloat,
+      PARSER.tryParseHexFloat32,
       PARSER.tryParseBigInt,
       PARSER.tryParseDecimal,
       intParser.tryParseSafeInteger,

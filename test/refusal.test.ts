@@ -65,6 +65,13 @@ function texts(seed: number, count: number): string[] {
     '-1e400',
     '1e-400',
     '0.10000000000000001',
+    '1e40',
+    '0x1p0',
+    '-0x1.8p3',
+    '0x1p128',
+    '0x1p1024',
+    '0x1p-1080',
+    '0x1.8',
     '1x',
     '1.',
     '1e+',
@@ -93,8 +100,11 @@ const BOUNDS: readonly NumberConstraintOptions[] = [
 ];
 
 const PARSERS: readonly NumberParser[] = [JSON_NUMBER_GRAMMAR, ALL_ON].flatMap((grammar) =>
-  [false, true].flatMap((allowIntegralDecimals) =>
-    BOUNDS.map((bounds) => numberParser({ grammar, allowIntegralDecimals, ...bounds })),
+  // Neither switch changes a read the other does.
+  [false, true].flatMap((on) =>
+    BOUNDS.map((bounds) =>
+      numberParser({ grammar, allowIntegralDecimals: on, refuseOverflow: on, ...bounds }),
+    ),
   ),
 );
 
@@ -122,6 +132,21 @@ function typedReads(parser: NumberParser): Readonly<Record<string, Asked>> {
       accepts: (text) => parser.tryParseNumber(text) !== undefined,
       refusal: parser.numberRefusal,
     },
+    binary32Refusal: {
+      raising: parser.parseBinary32,
+      accepts: (text) => parser.tryParseBinary32(text) !== undefined,
+      refusal: parser.binary32Refusal,
+    },
+    hexFloatRefusal: {
+      raising: parser.parseHexFloat,
+      accepts: (text) => parser.tryParseHexFloat(text) !== undefined,
+      refusal: parser.hexFloatRefusal,
+    },
+    hexFloat32Refusal: {
+      raising: parser.parseHexFloat32,
+      accepts: (text) => parser.tryParseHexFloat32(text) !== undefined,
+      refusal: parser.hexFloat32Refusal,
+    },
     bigIntRefusal: {
       raising: parser.parseBigInt,
       accepts: (text) => parser.tryParseBigInt(text) !== undefined,
@@ -138,16 +163,6 @@ function typedReads(parser: NumberParser): Readonly<Record<string, Asked>> {
 function formReads(grammar: NumberGrammar): Readonly<Record<string, Asked>> {
   return {
     refusal: { raising: grammar.parse, accepts: grammar.isValid, refusal: grammar.refusal },
-    hexFloatRefusal: {
-      raising: grammar.parseHexFloat,
-      accepts: grammar.isHexFloat,
-      refusal: grammar.hexFloatRefusal,
-    },
-    binary32Refusal: {
-      raising: grammar.parseBinary32,
-      accepts: grammar.isBinary32,
-      refusal: grammar.binary32Refusal,
-    },
     rationalRefusal: {
       raising: grammar.parseRational,
       accepts: grammar.isRational,
@@ -205,7 +220,6 @@ describe("a grammar's refusals", () => {
     expect(ALL_ON.refusal('1__0')).toEqual({ reason: 'CHARACTER', index: 2 });
     expect(ALL_ON.rationalRefusal('1/0')).toEqual({ reason: 'CHARACTER', index: 2 });
     expect(ALL_ON.complexRefusal('1+2')).toEqual({ reason: 'END', index: 3 });
-    expect(ALL_ON.hexFloatRefusal('0x1.8')).toEqual({ reason: 'END', index: 5 });
     expect(ALL_ON.refusal('12')).toBeUndefined();
   });
 
@@ -246,7 +260,6 @@ describe("a grammar's refusals", () => {
   it('throw for what is no text, and for a place that is none, as the raising reads do', () => {
     const none = 42 as unknown as string;
     expect(() => ALL_ON.refusal(none)).toThrow(TypeError);
-    expect(() => ALL_ON.hexFloatRefusal(none)).toThrow(TypeError);
     expect(() => ALL_ON.rationalRefusal(none)).toThrow(TypeError);
     expect(() => ALL_ON.complexRefusal(none)).toThrow(TypeError);
     expect(() => ALL_ON.scanRefusal(none)).toThrow(TypeError);
@@ -269,10 +282,11 @@ describe("a parser's refusals", () => {
     const wrong: string[] = [];
     const drawn = texts(4, 1200);
     for (const parser of PARSERS) {
-      const { grammar, allowIntegralDecimals, ...bounds } = parser.options;
+      const { grammar, allowIntegralDecimals, refuseOverflow, ...bounds } = parser.options;
       const named = [
         grammar === ALL_ON ? 'ALL_ON' : 'JSON',
         allowIntegralDecimals ? 'integral decimals' : 'no integral decimal',
+        refuseOverflow ? 'no overflow' : 'overflow',
         ...Object.keys(bounds),
       ].join(' ');
       for (const [name, asked] of Object.entries(typedReads(parser))) {
@@ -282,10 +296,14 @@ describe("a parser's refusals", () => {
       }
     }
     expect(wrong).toEqual([]);
-  });
+  }, 60_000);
 
   it('tell a text not of the grammar, a value the target does not hold, and an option', () => {
-    const parser = numberParser({ grammar: ALL_ON, max: DECIMALS.parseDecimal('10') });
+    const parser = numberParser({
+      grammar: ALL_ON,
+      refuseOverflow: true,
+      max: DECIMALS.parseDecimal('10'),
+    });
     const syntax: NumberSyntaxRefusal = { reason: 'CHARACTER', index: 1 };
     expect(parser.int64Refusal('1x')).toEqual(syntax);
     expect(parser.int64Refusal('1e')).toEqual({ reason: 'END', index: 2 });
@@ -295,6 +313,9 @@ describe("a parser's refusals", () => {
     expect(parser.int64Refusal('9223372036854775808')).toEqual({ reason: 'RANGE', index: 0 });
     expect(parser.safeIntegerRefusal('9007199254740992')).toEqual({ reason: 'RANGE', index: 0 });
     expect(parser.numberRefusal('1e400')).toEqual({ reason: 'RANGE', index: 0 });
+    expect(parser.hexFloatRefusal('0x1.8')).toEqual({ reason: 'END', index: 5 });
+    expect(parser.hexFloatRefusal('0x1p3')).toBeUndefined();
+    expect(parser.hexFloatRefusal('0x1p4')).toEqual({ constraint: 'MAX' });
     expect(parser.decimalRefusal('1e2147483649')).toEqual({ constraint: 'MAX_LENGTH' });
     expect(parser.bigIntRefusal('.inf')).toEqual({ reason: 'SPECIAL_VALUE', index: 0 });
     expect(parser.int64Refusal('11')).toEqual({ constraint: 'MAX' });
@@ -331,7 +352,9 @@ describe("a parser's refusals", () => {
     expect(parser.bigIntRefusal('1e100000000')).toEqual({ constraint: 'MAX_LENGTH' });
     expect(parser.decimalRefusal('1e100000000')).toEqual({ constraint: 'MAX_LENGTH' });
     expect(parser.decimalRefusal('1e1023')).toEqual({ constraint: 'MAX' });
-    expect(parser.numberRefusal('1e100000000')).toEqual({ reason: 'RANGE', index: 0 });
+    expect(parser.numberRefusal('1e100000000')).toEqual({ constraint: 'MAX' });
+    expect(parser.hexFloatRefusal('0x1p100000000')).toEqual({ constraint: 'MAX' });
+    expect(parser.hexFloatRefusal('0x1p-100000000')).toBeUndefined();
   });
 
   it('throw a TypeError for what is no text, as each parse does', () => {
@@ -342,6 +365,9 @@ describe("a parser's refusals", () => {
       expect(() => parser.safeIntegerRefusal(text)).toThrow(TypeError);
       expect(() => parser.int64Refusal(text)).toThrow(TypeError);
       expect(() => parser.numberRefusal(text)).toThrow(TypeError);
+      expect(() => parser.binary32Refusal(text)).toThrow(TypeError);
+      expect(() => parser.hexFloatRefusal(text)).toThrow(TypeError);
+      expect(() => parser.hexFloat32Refusal(text)).toThrow(TypeError);
       expect(() => parser.bigIntRefusal(text)).toThrow(TypeError);
       expect(() => parser.decimalRefusal(text)).toThrow(TypeError);
     }

@@ -5,14 +5,12 @@ import {
   type NumberSyntaxReason,
   type NumberSyntaxRefusal,
 } from './errors.js';
-import type { ComplexForm, HexFloatForm, NumberForm, RationalForm } from './forms.js';
+import type { ComplexForm, NumberForm, RationalForm } from './forms.js';
 import { brokenLength, limitOf, settledLengths, type Lengths } from './length.js';
 import {
-  binary32,
   complex,
   complexForm,
   hexFloat,
-  hexFloatForm,
   MATCH,
   number,
   numberForm,
@@ -21,7 +19,6 @@ import {
   refusal,
   type Switches,
 } from './scanner.js';
-import { hexFloatFormToNumber, numberFormToNumber } from './values.js';
 
 /**
  * The options of a number grammar: five switches and two lengths. Each switch is off unless given
@@ -57,12 +54,12 @@ export interface NumberGrammarOptions {
 
 /**
  * A number grammar: its options, and the entry points that read a text against it. There are
- * four forms, each read only through its own entry points: `number`, which is one of four
- * alternatives no two of which match one text, and beside it a hex float, a rational and a
- * complex number, none of which `parse` reads. A fifth read, `binary32`, takes a `number` or a
- * hex float to the nearest binary32 and answers that value in place of a form.
+ * three forms, each read only through its own entry points: `number`, which is one of four
+ * alternatives no two of which match one text, and beside it a rational and a complex number,
+ * neither of which `parse` reads. Nor does it read a hexadecimal float, which has no form:
+ * `isHexFloat` answers whether a text is one.
  *
- * Each has four entry points, which read the whole text or nothing: a text the grammar does not
+ * Each form has four entry points, which read the whole text or nothing: a text the grammar does not
  * match in full is refused, never read as the number it begins with. `scan`, `tryScan` and
  * `scanRefusal` alone read a `number` out of a larger text.
  *
@@ -138,40 +135,12 @@ export interface NumberGrammar {
    */
   readonly scanRefusal: (text: string, from?: number) => NumberSyntaxRefusal | undefined;
 
-  /** The `hex-float` that `text` is in full, as its form. */
-  readonly parseHexFloat: (text: string) => HexFloatForm;
-  /** The `hex-float` that `text` is in full, as its form, or `undefined`. */
-  readonly tryParseHexFloat: (text: string) => HexFloatForm | undefined;
-  /** Whether `text` is a `hex-float` in full. */
+  /**
+   * Whether `text` is a `hex-float` in full, whatever its value. It is the one question a grammar
+   * answers of one: a parser's `parseHexFloat` and `parseHexFloat32` read its value, and it has no
+   * form.
+   */
   readonly isHexFloat: (text: string) => boolean;
-  /** Why and where {@link parseHexFloat} would refuse `text`, or `undefined` where it would not. */
-  readonly hexFloatRefusal: (text: string) => NumberRefusal | undefined;
-
-  /**
-   * The binary32 nearest the value `text` names in full, a `number` or a `hex-float`, as the
-   * `number` that holds it exactly. A special value reads as what it says and a minus sign is
-   * kept on a zero; a value past the largest finite binary32 is an infinity and one below half
-   * the smallest is a zero, each of the text's sign, so no text is refused for its range.
-   *
-   * The value is rounded twice: to the nearest binary64, as `numberFormToNumber` and
-   * `hexFloatFormToNumber` read it, and that to the nearest binary32 by `Math.fround`, ties to
-   * the even one each time. A text just beside the point halfway between two binary32 values
-   * can so round to the other of the two from the one nearest its exact value:
-   * `0x1.000001000000001p0` reads as 1, where the binary32 nearest it is 1 + 2^-23.
-   */
-  readonly parseBinary32: (text: string) => number;
-  /**
-   * The binary32 nearest the value `text` names in full, as {@link parseBinary32} reads it, or
-   * `undefined`.
-   */
-  readonly tryParseBinary32: (text: string) => number | undefined;
-  /** Whether `text` is in full a `number` or a `hex-float`. */
-  readonly isBinary32: (text: string) => boolean;
-  /**
-   * Why and where {@link parseBinary32} would refuse `text`, or `undefined` where it would not:
-   * at the end of the longer prefix that a `number` or a `hex-float` begins with.
-   */
-  readonly binary32Refusal: (text: string) => NumberRefusal | undefined;
 
   /** The `rational` that `text` is in full, as its form. */
   readonly parseRational: (text: string) => RationalForm;
@@ -260,7 +229,6 @@ function decided(options: NumberGrammarOptions): Settings {
  * hex-float       = [lead-sign] "0x" hex-digits [ "." hex-digits ] hex-exponent
  *                 / [lead-sign] "0x" "." hex-digits hex-exponent
  * hex-exponent    = ( "p" / "P" ) [sign] digits
- * binary32        = number / hex-float
  * complex         = [lead-sign] magnitude sign magnitude imag-unit
  *                 / [lead-sign] magnitude imag-unit
  * magnitude       = decimal-natural [ "." digits ] [ exponent ]
@@ -285,10 +253,8 @@ function decided(options: NumberGrammarOptions): Settings {
 export function numberGrammar(options: NumberGrammarOptions = {}): NumberGrammar {
   const settings = decided(options);
   const numbers = entryPoints(number, numberForm, settings);
-  const hexFloats = entryPoints(hexFloat, hexFloatForm, settings);
   const rationals = entryPoints(rational, rationalForm, settings);
   const complexes = entryPoints(complex, complexForm, settings);
-  const binary32s = entryPoints(binary32, binary32Value, settings);
   /** The end of the `number` at `from`, or the complement of the index it is refused at. */
   const scanned = (text: string, from: number): number => {
     if (typeof text !== 'string') {
@@ -326,14 +292,7 @@ export function numberGrammar(options: NumberGrammarOptions = {}): NumberGrammar
       const end = scanned(text, from);
       return end < 0 ? refusedAt(~end, text) : undefined;
     },
-    parseHexFloat: hexFloats.parse,
-    tryParseHexFloat: hexFloats.tryParse,
-    isHexFloat: hexFloats.is,
-    hexFloatRefusal: hexFloats.refusal,
-    parseBinary32: binary32s.parse,
-    tryParseBinary32: binary32s.tryParse,
-    isBinary32: binary32s.is,
-    binary32Refusal: binary32s.refusal,
+    isHexFloat: (text: string): boolean => isOf(hexFloat, text, settings),
     parseRational: rationals.parse,
     tryParseRational: rationals.tryParse,
     isRational: rationals.is,
@@ -355,18 +314,6 @@ export function settingsOf(grammar: unknown): Settings | undefined {
   return typeof grammar === 'object' && grammar !== null ? SETTINGS_OF.get(grammar) : undefined;
 }
 
-/**
- * The binary32 nearest the value of `text`, which {@link binary32} has read in full: through the
- * nearest binary64, ECMAScript's `Math.fround` being its one conversion to a binary32.
- */
-function binary32Value(text: string, switches: Switches): number {
-  const value =
-    number(text, 0, switches) === text.length
-      ? numberFormToNumber(numberForm(text, switches))
-      : hexFloatFormToNumber(hexFloatForm(text, switches));
-  return Math.fround(value);
-}
-
 /** Why a text is refused at `index`: its end, or a character no text of the form continues with. */
 function reasonAt(index: number, text: string): NumberSyntaxReason {
   return index === text.length ? 'END' : 'CHARACTER';
@@ -377,9 +324,21 @@ function refusedAt(index: number, text: string): NumberSyntaxRefusal {
   return Object.freeze({ reason: reasonAt(index, text), index });
 }
 
+/** A rule of the grammar: the end of what it reads from `at`, or the complement of an index. */
+export type Rule = (text: string, at: number, switches: Switches) => number;
+
+/** Whether `text` is, in full and within the lengths, what `rule` reads. */
+function isOf(rule: Rule, text: string, settings: Settings): boolean {
+  return (
+    typeof text === 'string' &&
+    brokenLength(text, settings) === undefined &&
+    refusal(rule(text, 0, settings), text) === MATCH
+  );
+}
+
 /** The four entry points of one form: its rule, and what takes apart a text the rule read. */
 function entryPoints<F>(
-  rule: (text: string, at: number, switches: Switches) => number,
+  rule: Rule,
   form: (text: string, switches: Switches) => F,
   settings: Settings,
 ): {
@@ -388,10 +347,7 @@ function entryPoints<F>(
   readonly is: (text: string) => boolean;
   readonly refusal: (text: string) => NumberRefusal | undefined;
 } {
-  const is = (text: string): boolean =>
-    typeof text === 'string' &&
-    brokenLength(text, settings) === undefined &&
-    refusal(rule(text, 0, settings), text) === MATCH;
+  const is = (text: string): boolean => isOf(rule, text, settings);
   return {
     parse: (text) => {
       if (typeof text !== 'string') {

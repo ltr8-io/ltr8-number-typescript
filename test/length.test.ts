@@ -35,13 +35,14 @@ function readsOf(grammar: NumberGrammar): readonly Read[] {
   const p: NumberParser = numberParser({ grammar, allowIntegralDecimals: true });
   return [
     ['number', grammar.parse, grammar.tryParse, grammar.refusal],
-    ['hex float', grammar.parseHexFloat, grammar.tryParseHexFloat, grammar.hexFloatRefusal],
     ['rational', grammar.parseRational, grammar.tryParseRational, grammar.rationalRefusal],
     ['complex', grammar.parseComplex, grammar.tryParseComplex, grammar.complexRefusal],
-    ['binary32', grammar.parseBinary32, grammar.tryParseBinary32, grammar.binary32Refusal],
     ['safe integer', p.parseSafeInteger, p.tryParseSafeInteger, p.safeIntegerRefusal],
     ['int64', p.parseInt64, p.tryParseInt64, p.int64Refusal],
     ['binary64', p.parseNumber, p.tryParseNumber, p.numberRefusal],
+    ['binary32', p.parseBinary32, p.tryParseBinary32, p.binary32Refusal],
+    ['hex float', p.parseHexFloat, p.tryParseHexFloat, p.hexFloatRefusal],
+    ['hex float 32', p.parseHexFloat32, p.tryParseHexFloat32, p.hexFloat32Refusal],
     ['integer', p.parseBigInt, p.tryParseBigInt, p.bigIntRefusal],
     ['decimal', p.parseDecimal, p.tryParseDecimal, p.decimalRefusal],
   ];
@@ -82,7 +83,6 @@ describe('a text past the limit', () => {
       }
       const long = '1'.repeat(129);
       expect(grammar.isValid(long)).toBe(false);
-      expect(grammar.isBinary32(long)).toBe(false);
       expect(grammar.isHexFloat(`0x1p${long}`)).toBe(false);
       expect(grammar.isRational(`1/${long}`)).toBe(false);
       expect(grammar.isComplex(`${long}i`)).toBe(false);
@@ -461,9 +461,10 @@ describe('README.md', () => {
       [String(most), '1,024'],
       [String(most), '1,024'],
     ]);
-    // Every figure in words, from the first of a length to the last.
+    // Every figure in words, from the first of a length to the last, but those of a float.
     const prose = readme
       .slice(readme.indexOf('Every switch is off'), readme.indexOf('## Requirements'))
+      .replace(/^## A float\n[^]*?(?=^## )/mu, '')
       .replace(/```[^]*?```/gu, '')
       .replace(/1e-?\d+|256 bits/gu, '');
     const figures = new Set([...prose.matchAll(/\d[\d,]*\d{2}/gu)].map(([figure]) => figure));

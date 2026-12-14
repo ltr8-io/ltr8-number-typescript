@@ -1,10 +1,9 @@
 import type { Decimal } from './decimal.js';
-import { written, writtenOf, type Written } from './exact.js';
+import { written, writtenOf, type Binary, type Written } from './exact.js';
 import type {
   BasedIntegerForm,
   ExponentPart,
   FloatForm,
-  HexFloatForm,
   IntegerForm,
   NumberForm,
 } from './forms.js';
@@ -230,26 +229,30 @@ export function numberFormToNumber(form: NumberForm): number {
   return form.sign === 'MINUS' ? -magnitude : magnitude;
 }
 
+/** The exact value of `text`, which the grammar's `hex-float` has read in full. */
+export function hexFloatValue(text: string): Binary {
+  const plain = text.replaceAll('_', '');
+  const p = Math.max(plain.indexOf('p'), plain.indexOf('P'));
+  const [whole = '', fraction = ''] = plain.slice(plain.indexOf('x') + 1, p).split('.');
+  return {
+    negative: plain.startsWith('-'),
+    mantissa: BigInt(`0x${whole}${fraction}`),
+    // Each hexadecimal digit after the point is four binary places.
+    exponent: BigInt(plain.slice(p + 1)) - 4n * BigInt(fraction.length),
+  };
+}
+
 /**
- * The `number` nearest to what a hex float is, an IEEE 754 binary64, ties to the even one. A
- * hex float of at most 53 significant bits within a binary64's range is that `number` exactly;
- * one past the range is an infinity or zero. A minus sign before a zero gives `-0`.
+ * The `number` nearest to a value written in binary, an IEEE 754 binary64, ties to the even one. A
+ * value of at most 53 significant bits within a binary64's range is that `number` exactly; one past
+ * the range is an infinity or zero. A minus sign before a zero gives `-0`.
  *
- * The digits are read as an integer and the exponent applied to it, by integer arithmetic alone,
- * so the answer does not depend on how the host reads or rounds text.
- *
- * @throws RangeError if the form has no digit, or digits not of their radix, which no form the
- *   grammar gives has
+ * It is integer arithmetic alone, so the answer does not depend on how the host reads or rounds
+ * text.
  */
-export function hexFloatFormToNumber(form: HexFloatForm): number {
-  const integerDigits = form.integerDigits === undefined ? '' : plainDigits(form.integerDigits, 16);
-  const fractionDigits =
-    form.fractionDigits === undefined ? '' : plainDigits(form.fractionDigits, 16);
-  const mantissa = BigInt(`0x${plainDigits(integerDigits + fractionDigits, 16)}`);
-  // Each hexadecimal digit after the point is four binary places.
-  const exponent = exponentValue(form.exponent) - 4n * BigInt(fractionDigits.length);
+export function binaryToNumber({ negative, mantissa, exponent }: Binary): number {
   const magnitude = nearestBinary64(mantissa, exponent);
-  return form.sign === 'MINUS' ? -magnitude : magnitude;
+  return negative ? -magnitude : magnitude;
 }
 
 /** The exponent of the lowest bit of a subnormal binary64, and of the lowest of the largest. */
