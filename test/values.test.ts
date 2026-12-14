@@ -131,14 +131,18 @@ describe('numberFormToDecimal', () => {
     ['1.0_5e1_0', 105n, 8],
     ['0.0', 0n, -1],
     ['-0.0', 0n, -1],
-    ['0e3', 0n, 3],
+    ['0e3', 0n, 0],
+    ['-0e700000000', 0n, 0],
+    ['0.0e2', 0n, 0],
+    ['0.00e1', 0n, -1],
     ['0.000', 0n, -3],
     ['1e0000000000000000000000000000000000001', 1n, 1],
     ['1234567890123456789012345.6789', 12345678901234567890123456789n, -4],
-    ['1e2147483648', 1n, 2147483648],
-    ['0.1e2147483649', 1n, 2147483648],
-    ['1e-2147483647', 1n, -2147483647],
-    ['0.0e2147483649', 0n, 2147483648],
+    ['1e1023', 1n, 1023],
+    ['0.1e1024', 1n, 1023],
+    ['1e-1023', 1n, -1023],
+    ['0e-1023', 0n, -1023],
+    ['0.0e2147483649', 0n, 0],
   ];
 
   it.each(values)('reads %s exactly, with its digits', (text, unscaled, exponent) => {
@@ -149,16 +153,24 @@ describe('numberFormToDecimal', () => {
     expect(Object.isFrozen(numberFormToDecimal(float('1.5')))).toBe(true);
   });
 
-  // A scale past 32 bits is refused, and not rounded to one within them.
   it.each([
-    '1e2147483649',
-    '1e-2147483648',
-    '1.5e-2147483647',
-    '0e9999999999',
+    '1e1024',
+    '1.5e1024',
+    '1e-1024',
+    '1.5e-1023',
+    '0e-1024',
     '1e9007199254740993',
     '1e-99999999999999999999',
-  ])('refuses %s, whose scale is outside -2^31 to 2^31 - 1', (text) => {
-    expect(() => numberFormToDecimal(float(text))).toThrow(RangeError);
+  ])('refuses %s, which has more than 1,024 digits when written out', (text) => {
+    expect(() => numberFormToDecimal(float(text))).toThrow(
+      new RangeError('the decimal has more than 1024 digits when written out'),
+    );
+  });
+
+  it('holds to the same a form that no text of a grammar gives', () => {
+    const form = (integerPart: string): FloatForm => ({ kind: 'FLOAT', integerPart });
+    expect(numberFormToDecimal(form(`000${'9'.repeat(1024)}`)).unscaled).toBe(10n ** 1024n - 1n);
+    expect(() => numberFormToDecimal(form('9'.repeat(1025)))).toThrow(RangeError);
   });
 
   it('refuses a form that is no float', () => {

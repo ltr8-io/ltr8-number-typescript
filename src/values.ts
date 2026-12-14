@@ -8,6 +8,7 @@ import type {
   IntegerForm,
   NumberForm,
 } from './forms.js';
+import { LONGEST } from './length.js';
 
 /**
  * What a form's value is. A form is the text taken apart, so two forms of one number differ:
@@ -15,6 +16,7 @@ import type {
  */
 
 const SEPARATOR = 0x5f;
+const ZERO = 0x30;
 
 function isDigit(unit: number, radix: 2 | 8 | 10 | 16): boolean {
   switch (radix) {
@@ -99,37 +101,60 @@ export function numberFormToBigInt(form: IntegerForm | BasedIntegerForm): bigint
 }
 
 /**
- * The least and the greatest exponent of a decimal a form or a text is read to: a scale, the
- * count of fraction digits less the exponent, of -2^31 to 2^31 - 1. Every port of this library
- * holds a decimal to that scale, so that the ports read, and refuse, the same texts.
- */
-export const MIN_DECIMAL_EXPONENT = -2147483647n;
-export const MAX_DECIMAL_EXPONENT = 2147483648n;
-
-/**
  * The decimal a float form is, exactly, with the digits it is written with: `1.50` is 150 and
  * -2, `.5` is 5 and -1, `1e5` is 1 and 5, and `6.02e23` is 602 and 21. A decimal has no negative
- * zero, so `-0.0` is 0 and -1.
+ * zero, so `-0.0` is 0 and -1, and a zero has no power of ten above 0, so `0e3` is 0 and 0.
  *
  * @throws TypeError if `form` is not a float form
- * @throws RangeError if the scale of the result, the count of its fraction digits less its
- *   exponent, is outside -2^31 to 2^31 - 1, as in `1e2147483649` and `1e-2147483648`, a zero's
- *   included: the value is not rounded to one that is. Also if its digits are not decimal digits,
- *   which no form the grammar gives is.
+ * @throws RangeError if the decimal has more than 1,024 digits when it is written out with no
+ *   exponent, those its exponent adds among them, as `1e1024` and `1e-1024` have. A form does not
+ *   say what limit it was read under, so it is held to the greatest there is. Also if its digits
+ *   are not decimal digits, which no form the grammar gives is.
  */
 export function numberFormToDecimal(form: FloatForm): Decimal {
   const kind: string = form.kind;
   if (kind !== 'FLOAT') {
     throw new TypeError('not a float form');
   }
-  const { digits, exponent } = floatDigits(form);
-  if (exponent < MIN_DECIMAL_EXPONENT || exponent > MAX_DECIMAL_EXPONENT) {
-    throw new RangeError('the scale of the decimal is outside -2^31 to 2^31 - 1');
+  return heldDecimal(form);
+}
+
+/** The decimal a form is, or a `RangeError` where it is of more digits than any text may be. */
+export function heldDecimal(form: IntegerForm | FloatForm): Decimal {
+  const value = decimalWithin(form, LONGEST);
+  if (value === undefined) {
+    throw new RangeError(`the decimal has more than ${String(LONGEST)} digits when written out`);
+  }
+  return value;
+}
+
+/**
+ * The decimal a form is, or `undefined` where it has more than `most` digits when it is written out
+ * with no exponent, its sign and its point aside: `1e3` has four, `1e-3` four, and `0.00` three. It
+ * is judged on the digits and the exponent, before an integer is made of them.
+ */
+export function decimalWithin(form: IntegerForm | FloatForm, most: number): Decimal | undefined {
+  const { digits, exponent } =
+    form.kind === 'INTEGER'
+      ? { digits: plainDigits(form.digits, 10), exponent: 0n }
+      : floatDigits(form);
+  let first = 0;
+  while (first < digits.length && digits.charCodeAt(first) === ZERO) {
+    first += 1;
+  }
+  const count = BigInt(digits.length - first);
+  // Zero times a power of ten is zero, and writes no digit more.
+  const power = count === 0n && exponent > 0n ? 0n : exponent;
+  // A fraction is written with a digit before its point, whatever the digits it has.
+  const before = count + power;
+  const places = power < 0n ? -power : 0n;
+  if ((before > 1n ? before : 1n) + places > BigInt(most)) {
+    return undefined;
   }
   const magnitude = BigInt(digits);
   return Object.freeze({
     unscaled: form.sign === 'MINUS' ? -magnitude : magnitude,
-    exponent: Number(exponent),
+    exponent: Number(power),
   });
 }
 

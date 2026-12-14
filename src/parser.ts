@@ -23,15 +23,7 @@ import { settingsOf, type NumberGrammar, type Settings } from './grammar.js';
 import { brokenLength, limitOf, LONGEST } from './length.js';
 import { decimalFromNumber } from './narrowing.js';
 import { MATCH, number, numberForm, refusal } from './scanner.js';
-import {
-  floatDigits,
-  MAX_DECIMAL_EXPONENT,
-  MIN_DECIMAL_EXPONENT,
-  numberFormToBigInt,
-  numberFormToDecimal,
-  numberFormToNumber,
-  writtenForm,
-} from './values.js';
+import { decimalWithin, numberFormToBigInt, numberFormToNumber, writtenForm } from './values.js';
 
 /**
  * The options of a number parser:
@@ -61,22 +53,20 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  * | `parseInt64` | the integer, a radix's included, as a `bigint` | `RANGE` outside -2^63 to 2^63 - 1; `SPECIAL_VALUE`; `DECIMAL` as `parseSafeInteger` |
  * | `parseNumber` | the binary64 nearest the value; a special value as what it says; `-0` and `-0.0` as `-0` | `RANGE` where the value rounds to an infinity |
  * | `parseBigInt` | the integer, a radix's included, exactly | `SPECIAL_VALUE`; `DECIMAL` as `parseSafeInteger`; the constraint `MAX_LENGTH` where a decimal is an integer of more digits than the limit |
- * | `parseDecimal` | the value exactly, with its digits as written (`1.50` is 150 and -2, `1e3` is 1 and 3); an integer, of any radix, with exponent 0 | `SPECIAL_VALUE`; `RANGE` where the exponent is outside -(2^31 - 1) to 2^31, a zero's included |
+ * | `parseDecimal` | the value exactly, with its digits as written (`1.50` is 150 and -2, `1e3` is 1 and 3); an integer, of any radix, with exponent 0, and a zero with none above 0 | `SPECIAL_VALUE`; the constraint `MAX_LENGTH` where the decimal has more digits than the limit when written out |
  *
  * Rounding to the nearest binary64 is accepted, to zero included: `1e-400` reads as `0` and
  * `-1e-400` as `-0`. With `allowIntegralDecimals`, `1.0`, `1e3` and `100e-2` read as integers;
  * the value is judged on its digits with the point moved by the exponent, so a zero with any
- * exponent is 0. A decimal's exponent is held to the scale every port of this library holds one
- * to, the count of its fraction digits less its exponent in 32 bits, so that the ports refuse
- * the same texts.
+ * exponent is 0.
  *
  * **The length.** A text shorter than the grammar's `minLength`, or longer than its `maxLength`,
  * 128 unless the grammar was given another, is refused by every read for the constraint
  * `MIN_LENGTH` or `MAX_LENGTH`, judged in that order and before any character is read. The two are
- * of the text and not of the value, but that `parseBigInt` holds `maxLength` on the digits of an
- * integer it reads from a decimal too, those the exponent adds among them, before the integer is
- * made: by default `1e127` is read and `1e128` refused. It is judged after `DECIMAL` and before the
- * bounds, which raise no limit.
+ * of the text and not of the value, but that `parseBigInt` and `parseDecimal` hold `maxLength` on
+ * the digits of a value written with an exponent too, as many as it has when written out, before the
+ * value is made: by default `1e127` is read and `1e128` refused, and `parseDecimal` reads `1e-127`
+ * and refuses `1e-128`. It is judged after `DECIMAL` and before the bounds, which raise no limit.
  *
  * **The constraints.** A value its target holds is then judged against the lower bound, `min` or
  * `exclusiveMin`, the upper, `max` or `exclusiveMax`, and then `multipleOf`, and is refused for
@@ -91,8 +81,8 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  * read cannot take is refused for that first, with its reason: `1.5` read as an integer is
  * `DECIMAL` whatever the bounds.
  *
- * No read multiplies out an exponent that makes an integer longer than its limit, so
- * `1e100000000` costs what `1e1` does.
+ * No read multiplies out an exponent that makes a value longer than its limit, so `1e100000000`
+ * costs what `1e1` does.
  *
  * Each `parse...` answers the value, or throws a {@link NumberSyntaxError} with the reason and
  * the index, a {@link NumberConstraintError} naming the option that refuses the value, and a
@@ -334,11 +324,11 @@ function readDecimal(text: string, by: Reading): Decimal | Refused {
   }
   let value: Decimal;
   if (form.kind === 'FLOAT') {
-    const { exponent } = floatDigits(form);
-    if (exponent < MIN_DECIMAL_EXPONENT || exponent > MAX_DECIMAL_EXPONENT) {
-      return RANGE;
+    const read = decimalWithin(form, by.settings.maxLength);
+    if (read === undefined) {
+      return breaks('MAX_LENGTH');
     }
-    value = numberFormToDecimal(form);
+    value = read;
   } else {
     value = Object.freeze({ unscaled: numberFormToBigInt(form), exponent: 0 });
   }

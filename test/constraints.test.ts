@@ -285,26 +285,32 @@ describe('the constraints', () => {
     expect(verdict(bounded, 'SAFE_INTEGER', '9007199254740992')).toBe('RANGE at 0');
     expect(verdict(bounded, 'INT64', '9007199254740992')).toBe('MAX');
     expect(verdict(bounded, 'NUMBER', '1e400')).toBe('RANGE at 0');
-    expect(verdict(bounded, 'DECIMAL', '1e2147483649')).toBe('RANGE at 0');
+    expect(verdict(bounded, 'DECIMAL', '1e2147483649')).toBe('MAX_LENGTH');
     expect(verdict(bounded, 'INT64', '1x')).toBe('CHARACTER at 1');
   });
 
   // Each of these would take minutes, or the host's whole memory, were its exponent written out.
   it('refuse a hostile exponent before it is multiplied out', () => {
     const bounded = all({ min: d('-100'), max: d('100') });
-    expectBroken(bounded, '1e100000000', 'MAX', ['DECIMAL']);
-    expectBroken(bounded, '-1e100000000', 'MIN', ['DECIMAL']);
-    expectBroken(bounded, '1e1023', 'MAX', ['BIGINT', 'DECIMAL']);
-    expectBroken(bounded, '1e1024', 'MAX_LENGTH', ['BIGINT']);
-    expectBroken(bounded, '1e99999999999', 'MAX_LENGTH', ['BIGINT']);
+    const exact = ['BIGINT', 'DECIMAL'] as const;
+    expectBroken(bounded, '1e1023', 'MAX', exact);
+    expectBroken(bounded, '-1e1023', 'MIN', exact);
+    expectBroken(bounded, '1e1024', 'MAX_LENGTH', exact);
+    expectBroken(bounded, '1e99999999999', 'MAX_LENGTH', exact);
+    // A decimal that a program holds is of any exponent, and is judged by the bounds alone.
+    const far = (unscaled: bigint, exponent: number): Decimal => ({ unscaled, exponent });
+    expect(bounded.violation(far(1n, 100000000))).toBe('MAX');
+    expect(bounded.violation(far(-1n, 100000000))).toBe('MIN');
     expect(verdict(bounded, 'INT64', '1e100000000')).toBe('RANGE at 0');
     expect(verdict(bounded, 'SAFE_INTEGER', '1e100000000')).toBe('RANGE at 0');
     const tenth = all({ multipleOf: d('0.1') });
-    expectAdmitted(tenth, '1e100000000', ['DECIMAL']);
-    expectBroken(tenth, '1e-100000000', 'MULTIPLE_OF', FRACTIONAL);
-    expectBroken(all({ max: d('1e8192') }), '1e2100000000', 'MAX', ['DECIMAL']);
-    expectAdmitted(all({ multipleOf: d('7e-8192') }), '7e2000000000', ['DECIMAL']);
-    expectBroken(all({ multipleOf: d('7e-8192') }), '1e2000000000', 'MULTIPLE_OF', ['DECIMAL']);
+    expect(tenth.violation(far(1n, 100000000))).toBeUndefined();
+    expect(tenth.violation(far(1n, -100000000))).toBe('MULTIPLE_OF');
+    expectBroken(tenth, '1e-100000000', 'MULTIPLE_OF', ['NUMBER']);
+    expect(all({ max: far(1n, 8192) }).violation(far(1n, 2100000000))).toBe('MAX');
+    const step = all({ multipleOf: far(7n, -8192) });
+    expect(step.violation(far(7n, 2000000000))).toBeUndefined();
+    expect(step.violation(far(1n, 2000000000))).toBe('MULTIPLE_OF');
   });
 
   it('tell a multiple of as many twos, or fives, as a step of 1,024 digits has', () => {
@@ -315,18 +321,20 @@ describe('the constraints', () => {
       const step = { unscaled: factor ** BigInt(count), exponent: 0 };
       expect(String(step.unscaled).length).toBeGreaterThan(1023);
       const parser = all({ multipleOf: step });
-      expectAdmitted(parser, `1e${String(count)}`, ['DECIMAL']);
-      expectAdmitted(parser, '1e2000000000', ['DECIMAL']);
-      expectBroken(parser, `1e${String(count - 1)}`, 'MULTIPLE_OF', ['DECIMAL']);
+      const power = (exponent: number): Decimal => ({ unscaled: 1n, exponent });
+      expect(parser.violation(power(count))).toBeUndefined();
+      expect(parser.violation(power(2000000000))).toBeUndefined();
+      expect(parser.violation(power(count - 1))).toBe('MULTIPLE_OF');
       const third = all({ multipleOf: { ...step, unscaled: (step.unscaled / factor ** 9n) * 3n } });
-      expectBroken(third, '1e2000000000', 'MULTIPLE_OF', ['DECIMAL']);
+      expect(third.violation(power(2000000000))).toBe('MULTIPLE_OF');
     }
   });
 
   it("take a bound of decimal128's range", () => {
-    const parser = all({ max: d(`9.${'9'.repeat(33)}e6144`) });
-    expectAdmitted(parser, `9.${'9'.repeat(33)}e6144`, ['DECIMAL']);
-    expectBroken(parser, '1e6145', 'MAX', ['DECIMAL']);
+    const max = { unscaled: 10n ** 34n - 1n, exponent: 6111 };
+    const parser = all({ max });
+    expect(parser.violation(max)).toBeUndefined();
+    expect(parser.violation({ unscaled: 1n, exponent: 6145 })).toBe('MAX');
   });
 });
 
