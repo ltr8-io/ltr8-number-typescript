@@ -39,12 +39,6 @@ export interface Format {
   /** The options a case of the format may set. */
   readonly options: readonly string[];
   /**
-   * Those of {@link options} that limit a length and have a default, which an option left out then
-   * holds: each an integer of 1 or more, or {@link UNLIMITED}. A case that gives one 0 or below
-   * refuses the options.
-   */
-  readonly limits?: readonly string[];
-  /**
    * The reasons a refusal of the format's text may state, each with whether it names a
    * position: `true` where a case states `index`, `false` where it states none.
    */
@@ -95,20 +89,6 @@ export interface HubCase {
   readonly written?: string;
 }
 
-/** What a case gives a limit that has a default to set no limit. */
-export const UNLIMITED = 'unlimited';
-
-/**
- * The limit a case gives `option`, which limits a length: the integer, `Infinity` for
- * {@link UNLIMITED}, or `undefined` where the case does not give it.
- */
-export function limitOf(c: HubCase, option: string): number | undefined {
-  const given = c.options?.[option];
-  if (given === undefined || typeof given === 'number') return given;
-  if (given === UNLIMITED) return Number.POSITIVE_INFINITY;
-  throw new TypeError(`the option ${option} is no limit of a length`);
-}
-
 /**
  * Whether the judgement of a value by the options is asked of a case that states a text: of one
  * accepted, and of one refused for a constraint on the value it reads to.
@@ -121,17 +101,15 @@ export function asksJudgement(c: HubCase, format: Format): boolean {
 
 /**
  * The case as the read that answers the value the judgement is asked of is made from it: with every
- * option taken away that names a constraint of the format, a limit that has a default by
- * {@link UNLIMITED}, since leaving it out would leave the default.
+ * option taken away that names a constraint on a value. One on the text stays, since the text of a
+ * case that asks for the judgement has met it.
  */
 export function withoutConstraints(c: HubCase, format: Format): HubCase {
   const kept = Object.entries(c.options ?? {}).filter(
-    ([option]) => !format.constraints.includes(option),
+    ([option]) =>
+      !format.constraints.includes(option) || format.textConstraints?.includes(option) === true,
   );
-  const lifted = (format.limits ?? [])
-    .filter((option) => format.constraints.includes(option))
-    .map((option): [string, Json] => [option, UNLIMITED]);
-  return { ...c, options: Object.fromEntries([...kept, ...lifted]) };
+  return { ...c, options: Object.fromEntries(kept) };
 }
 
 /** What a case asks that a port may be unable to be asked, the first of the contract's two. */
@@ -471,21 +449,6 @@ function readCase(
     for (const option of Object.keys(options)) {
       if (!format.options.includes(option)) {
         return `its option ${option} is not one the README lists for ${formatName}`;
-      }
-    }
-    for (const option of Object.keys(options)) {
-      if (options[option] === UNLIMITED && format.limits?.includes(option) !== true) {
-        return `its option ${option} is "${UNLIMITED}", and it is no limit that has a default`;
-      }
-    }
-    for (const option of format.limits ?? []) {
-      const limit = options[option];
-      if (limit === undefined || limit === UNLIMITED) continue;
-      if (typeof limit !== 'number') {
-        return `its option ${option} is neither an integer nor "${UNLIMITED}"`;
-      }
-      if (limit < 1 && !(isObject(raw.refused) && raw.refused.options === true)) {
-        return `its option ${option} is ${String(limit)}, and the case does not refuse the options`;
       }
     }
   }

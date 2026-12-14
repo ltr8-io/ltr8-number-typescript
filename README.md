@@ -71,8 +71,8 @@ JSON_NUMBER_GRAMMAR.scan('[12,3]', 1); // 3: where the number that begins at 1 e
 | `allowSpecialValues` | `.nan`, `.inf`, `.infinity` and the last two signed |
 
 Every switch is off where it is not given, which is `JSON_NUMBER_GRAMMAR`. A grammar also takes
-`minLength`, `maxLength` and `length`, which the text's own length is held to. `maxLength` is 128
-where it is not given ([How long a text may be](#how-long-a-text-may-be)). Beside `parse`, a grammar
+`minLength` and `maxLength`, which the text's own length is held to. `maxLength` is 128 where it is
+not given ([How long a text may be](#how-long-a-text-may-be)). Beside `parse`, a grammar
 reads three forms no `number` is, whatever its switches: `parseHexFloat`, `parseRational` and
 `parseComplex`. `parseBinary32` answers the binary32 nearest the binary64 nearest the value,
 which the hub lists among its
@@ -98,16 +98,13 @@ index. Each read has its refusal, which answers the same as frozen data and make
 
 ### How long a text may be
 
-| What is read                                                                  | Default | Counted in                                                                                                 |
-| ----------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
-| A number, rational, complex number or hex float                               | 128     | characters of the text, every sign, point, separator and letter among them                                 |
-| An integer read from a decimal, by `parseBigInt` with `allowIntegralDecimals` | 128     | characters of the text, and then digits of the integer, those an exponent adds among them: `1e128` has 129 |
+| What is read                                                                  | Default | At most | Counted in                                                                                                 |
+| ----------------------------------------------------------------------------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| A number, rational, complex number or hex float                               | 128     | 1,024   | characters of the text, every sign, point, separator and letter among them                                 |
+| An integer read from a decimal, by `parseBigInt` with `allowIntegralDecimals` | 128     | 1,024   | characters of the text, and then digits of the integer, those an exponent adds among them: `1e128` has 129 |
 
-The limit is this library's default and no standard's. Every integer of 256 bits fits, in
-decimal or hexadecimal, separators and all. The limit bounds the work a text costs and not the
-value, which `max` does. The length is what `String.prototype.length` answers, which for every number
-is its characters. A grammar takes another limit, or `Infinity` for none, and a parser has its
-grammar's:
+Both limits are this library's and no standard's. Every integer of 256 bits fits the default, in
+decimal or hexadecimal, separators and all, and a grammar takes a longer one, up to 1,024:
 
 ```ts
 const long = numberGrammar({ maxLength: 1000 });
@@ -115,11 +112,15 @@ const modulus = numberParser({ grammar: long }).tryParseBigInt('9'.repeat(617));
 JSON_NUMBER_GRAMMAR.refusal('9'.repeat(617)); // { constraint: 'MAX_LENGTH' }
 ```
 
+A longer number is for a reader of its own, and `maxLength` takes no word for no limit. The length is
+what `String.prototype.length` answers, which for every number is its characters. It bounds the work
+a text costs and not the value, which `max` does.
+
 A text past the limit is refused before any of it is read, so it may be a number or not. It is
 refused for the constraint `MAX_LENGTH`: a `NumberConstraintError`, and never the
 `NumberSyntaxError` of a malformed text. A `tryParse` answers `undefined` for both, and a refusal
 tells them apart: `'constraint' in refusal`. A caller who reads a token as text where it is no
-number asks a scan, which has no limit, since it makes nothing and takes time in line with the
+number asks a scan, which holds no length, since it makes nothing and takes time in line with the
 text:
 
 ```ts
@@ -128,17 +129,11 @@ JSON_NUMBER_GRAMMAR.tryParse(token); // undefined
 JSON_NUMBER_GRAMMAR.tryScan(token) === token.length; // true: a number, and one past the limit
 ```
 
-`minLength` and `length` are each optional, and refuse a text as `MIN_LENGTH` and `LENGTH` in the same
-way. A `length` takes the place of the default limit, and a `minLength` above 128 needs a `maxLength`
-or a `length` beside it. An integer read from a decimal has at most `maxLength` digits, or where only
-a `length` is given, the greater of 128 and it.
+`minLength` is optional, and refuses a text as `MIN_LENGTH` in the same way. One above 128 needs a
+`maxLength` beside it. Both are on a text that is read: `decimalText`, `rationalText` and the rest
+write a value whole, and may write a text longer than a grammar reads.
 
-### Where there is no limit
-
-A host holds no `bigint` past a length of its own, some 315,000 decimal digits in Safari's engine and
-323 million in V8. Past it, where `maxLength` admits the text, `parseDecimal` refuses it as
-`RANGE` whatever the bounds, and `parseBigInt` does so after naming a bound it breaks. The other three
-reads make no integer longer than their target's, and answer alike on every host.
+A bound or a `multipleOf` of a parser has at most 1,024 digits, and an exponent of -8,192 to 8,192.
 
 ## Requirements
 

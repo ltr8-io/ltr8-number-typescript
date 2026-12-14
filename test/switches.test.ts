@@ -249,6 +249,6 @@ describe('numberGrammar', () => {
     expect(() => numberGrammar(null as unknown as object)).toThrow(
       new TypeError('options must be an object'),
     );
-    expect(() => numberGrammar('all')).toThrow(TypeError);
+    expect(() => numberGrammar('all' as unknown as object)).toThrow(TypeError);
   });
 });

@@ -24,7 +24,7 @@ import {
 import { hexFloatFormToNumber, numberFormToNumber } from './values.js';
 
 /**
- * The options of a number grammar: five switches and three lengths. Each switch is off unless given
+ * The options of a number grammar: five switches and two lengths. Each switch is off unless given
  * as `true`, and each adds texts to what the grammar reads and takes none away:
  *
  * - `allowPlusSign`: a number may open with `+`. An exponent's sign, and the sign between a
@@ -40,12 +40,9 @@ import { hexFloatFormToNumber, numberFormToNumber } from './values.js';
  * The lengths are of the text, as `String.prototype.length` counts it: its sign, point, separators,
  * prefix and letters among it. Every read but a scan holds them.
  *
- * - `minLength`: the least length admitted, an integer of 0 or more.
- * - `maxLength`: the greatest, an integer of 1 or more, or `Infinity` for no limit. It is
- *   128 where neither it nor a `length` is given, so that a `minLength` above 128 needs one of the
- *   two. That default is the library's own and no standard's.
- * - `length`: the one length admitted, an integer of 1 or more, which takes the place of the
- *   default `maxLength`.
+ * - `minLength`: the least length admitted, an integer of 0 to 1,024.
+ * - `maxLength`: the greatest, an integer of 1 to 1,024, and 128 where it is not given, so that a
+ *   `minLength` above 128 needs one. That default is the library's own and no standard's.
  */
 export interface NumberGrammarOptions {
   readonly allowPlusSign?: boolean;
@@ -55,7 +52,6 @@ export interface NumberGrammarOptions {
   readonly allowSpecialValues?: boolean;
   readonly minLength?: number;
   readonly maxLength?: number;
-  readonly length?: number;
 }
 
 /**
@@ -70,11 +66,11 @@ export interface NumberGrammarOptions {
  * `scanRefusal` alone read a `number` out of a larger text.
  *
  * - `parse...` answers the form. It throws a {@link NumberConstraintError} whose constraint is
- *   `MIN_LENGTH`, `MAX_LENGTH` or `LENGTH` for a text of a length the options do not admit, judged
- *   before any character is read, so whether or not the text is of the form. Any other it refuses
- *   with a {@link NumberSyntaxError} whose reason is `CHARACTER` or `END` and whose index is the
- *   first character no text of the form continues with. It throws a `TypeError` for an argument
- *   that is not a string.
+ *   `MIN_LENGTH` or `MAX_LENGTH` for a text of a length the options do not admit, judged before any
+ *   character is read, so whether or not the text is of the form. Any other it refuses with a
+ *   {@link NumberSyntaxError} whose reason is `CHARACTER` or `END` and whose index is the first
+ *   character no text of the form continues with. It throws a `TypeError` for an argument that is
+ *   not a string.
  * - `tryParse...` answers the form, or `undefined`. It throws nothing: an argument that is not a
  *   string is refused as any other.
  * - `is...` answers whether the text is of the form, and throws nothing.
@@ -94,10 +90,10 @@ export interface NumberGrammarOptions {
 export interface NumberGrammar {
   /**
    * The switches as decided, each `true` or `false`, and the lengths: each as it was given, and
-   * `maxLength` at 128 where neither it nor a `length` was.
+   * `maxLength` at 128 where it was not.
    */
   readonly options: Readonly<
-    Required<Omit<NumberGrammarOptions, LengthOption>> & Pick<NumberGrammarOptions, LengthOption>
+    Required<Omit<NumberGrammarOptions, 'minLength'>> & Pick<NumberGrammarOptions, 'minLength'>
   >;
 
   /** The `number` that `text` is in full, as its form. */
@@ -200,8 +196,6 @@ const SWITCHES = [
   'allowSpecialValues',
 ] as const;
 
-type LengthOption = 'minLength' | 'maxLength' | 'length';
-
 /** The switches and the lengths a grammar reads by. */
 export type Settings = Switches & Lengths;
 
@@ -279,8 +273,8 @@ function decided(options: NumberGrammarOptions): Settings {
  * special values are those of YAML's core schema, in lower case only, with `.infinity` beside
  * `.inf`.
  *
- * @throws RangeError if a length is out of its range, or the lengths admit none: `minLength` above
- *   `maxLength`, given or by default, or `length` below `minLength` or above `maxLength`
+ * @throws RangeError if a length is out of its range, or `minLength` is above `maxLength`, given or
+ *   by default
  * @throws TypeError if `options` is not an object, a switch is given and is not a boolean, or a
  *   length is given and is not a number
  */

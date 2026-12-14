@@ -1,5 +1,5 @@
 /**
- * A number's text, read in full against a grammar of five switches and three lengths, and its
+ * A number's text, read in full against a grammar of five switches and two lengths, and its
  * value.
  *
  * A grammar takes a text apart into a form: the parts of the number as they are written, digits,
@@ -20,7 +20,7 @@
  * This is the whole surface, an explicit list.
  */
 
-// The grammar: five switches and three lengths, and the grammar of JSON, with every switch off.
+// The grammar: five switches and two lengths, and the grammar of JSON, with every switch off.
 export {
   JSON_NUMBER_GRAMMAR,
   numberGrammar,

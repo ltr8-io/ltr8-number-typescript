@@ -3,12 +3,8 @@
  * `String.prototype.length` answers, which of every text that is a number is its characters.
  */
 export interface Lengths {
-  readonly length?: number;
   readonly minLength?: number;
-  /**
-   * Not set where a `length` is given and no `maxLength`: a text is then judged by the `length`.
-   */
-  readonly maxLength?: number;
+  readonly maxLength: number;
 }
 
 /**
@@ -18,98 +14,76 @@ export interface Lengths {
  */
 const DEFAULT_MAX_LENGTH = 128;
 
-/** A length given, or `undefined`: an integer of `least` or more. */
-function settledLength(option: string, value: unknown, least: number): number | undefined {
+/** The longest text a grammar may be given to read. A longer one is a parser of its own's work. */
+export const LONGEST = 1024;
+
+/** A length given, or `undefined`: an integer of `least` to `most`. */
+function settledLength(
+  option: string,
+  value: unknown,
+  least: number,
+  most: number,
+): number | undefined {
   if (value === undefined) {
     return undefined;
   }
   if (typeof value !== 'number') {
     throw new TypeError(`${option} must be a number`);
   }
-  if (!(Number.isInteger(value) && value >= least)) {
-    const none = option === 'maxLength' ? ', or Infinity' : '';
-    throw new RangeError(`${option} must be an integer of ${String(least)} or more${none}`);
+  if (!(Number.isInteger(value) && value >= least && value <= most)) {
+    throw new RangeError(`${option} must be an integer of ${String(least)} to ${String(most)}`);
   }
   // Adding 0 makes a length written -0 the zero every other is.
   return value + 0;
 }
 
 /**
- * The lengths of options, `maxLength` at its default of 128 where neither it nor a `length` is
- * given.
+ * The lengths of options, `maxLength` at its default of 128 where it is not given.
  *
  * @throws TypeError if a length is given and is not a number
  * @throws RangeError if a length is out of its range, or they admit no text between them
  */
 export function settledLengths(options: {
-  readonly length?: unknown;
   readonly minLength?: unknown;
   readonly maxLength?: unknown;
 }): Lengths {
-  const length = settledLength('length', options.length, 1);
-  const minLength = settledLength('minLength', options.minLength, 0);
-  const maxLength =
-    options.maxLength === Number.POSITIVE_INFINITY
-      ? Number.POSITIVE_INFINITY
-      : (settledLength('maxLength', options.maxLength, 1) ??
-        (length === undefined ? DEFAULT_MAX_LENGTH : undefined));
-  const conflict = (option: string, side: string, other: string): never => {
-    throw new RangeError(`${option} is ${side} ${other}, and no text is of both`);
-  };
-  if (minLength !== undefined && maxLength !== undefined && minLength > maxLength) {
-    conflict('minLength', 'above', 'maxLength');
+  const minLength = settledLength('minLength', options.minLength, 0, LONGEST);
+  const maxLength = settledLength('maxLength', options.maxLength, 1, LONGEST) ?? DEFAULT_MAX_LENGTH;
+  if (minLength === undefined) {
+    return { maxLength };
   }
-  if (length !== undefined && minLength !== undefined && length < minLength) {
-    conflict('length', 'below', 'minLength');
+  if (minLength > maxLength) {
+    throw new RangeError(
+      `minLength, ${String(minLength)}, is above maxLength, ${String(maxLength)}, and no text is of both`,
+    );
   }
-  if (length !== undefined && maxLength !== undefined && length > maxLength) {
-    conflict('length', 'above', 'maxLength');
-  }
-  return {
-    ...(length === undefined ? {} : { length }),
-    ...(minLength === undefined ? {} : { minLength }),
-    ...(maxLength === undefined ? {} : { maxLength }),
-  };
-}
-
-/**
- * The most digits an integer read from a decimal may have: `maxLength`, or where a `length` is
- * given in its place, that or the default, whichever is the greater.
- */
-export function mostDigits({ length, maxLength }: Lengths): number {
-  return maxLength ?? Math.max(DEFAULT_MAX_LENGTH, length ?? 0);
+  return { minLength, maxLength };
 }
 
 /** The option on a text's length that refuses one, in the order they are judged. */
-export type LengthConstraint = 'MIN_LENGTH' | 'MAX_LENGTH' | 'LENGTH';
+export type LengthConstraint = 'MIN_LENGTH' | 'MAX_LENGTH';
 
 /** The first length `text` is not of, or `undefined`. No character of it is looked at. */
 export function brokenLength(
   text: string,
-  { length, minLength, maxLength }: Lengths,
+  { minLength, maxLength }: Lengths,
 ): LengthConstraint | undefined {
   if (minLength !== undefined && text.length < minLength) {
     return 'MIN_LENGTH';
   }
-  if (maxLength !== undefined && text.length > maxLength) {
-    return 'MAX_LENGTH';
-  }
-  return length !== undefined && text.length !== length ? 'LENGTH' : undefined;
-}
-
-const OPTION = { MIN_LENGTH: 'minLength', MAX_LENGTH: 'maxLength', LENGTH: 'length' } as const;
-
-/** Whether a constraint is on a length, and not on a value. */
-export function isLengthConstraint(constraint: string): constraint is LengthConstraint {
-  return constraint in OPTION;
+  return text.length > maxLength ? 'MAX_LENGTH' : undefined;
 }
 
 /** The limit a constraint is of, or `undefined` where it is on a value. */
 export function limitOf(constraint: string, lengths: Lengths): number | undefined {
-  if (constraint === 'MAX_LENGTH') {
-    return mostDigits(lengths);
+  switch (constraint) {
+    case 'MIN_LENGTH':
+      return lengths.minLength;
+    case 'MAX_LENGTH':
+      return lengths.maxLength;
+    default:
+      return undefined;
   }
-  return isLengthConstraint(constraint) ? lengths[OPTION[constraint]] : undefined;
 }
 
 /**
@@ -121,16 +95,12 @@ export function brokenLengthText(
   constraint: LengthConstraint,
   limit: number | undefined,
 ): string {
-  const stated = `${OPTION[constraint]}${limit === undefined ? '' : `, ${String(limit)}`}`;
+  const stated = limit === undefined ? '' : `, ${String(limit)}`;
   const length = `has a length of ${String(text.length)}`;
-  switch (constraint) {
-    case 'MIN_LENGTH':
-      return `${length}, less than ${stated}`;
-    case 'MAX_LENGTH':
-      return limit !== undefined && text.length <= limit
-        ? `is an integer of more digits than ${stated}`
-        : `${length}, more than ${stated}`;
-    case 'LENGTH':
-      return `${length}, not of ${stated}`;
+  if (constraint === 'MIN_LENGTH') {
+    return `${length}, less than minLength${stated}`;
   }
+  return limit !== undefined && text.length <= limit
+    ? `is an integer of more digits than maxLength${stated}`
+    : `${length}, more than maxLength${stated}`;
 }

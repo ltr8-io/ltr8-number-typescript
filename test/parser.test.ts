@@ -350,7 +350,7 @@ describe('parseInt64', () => {
     expect(ALL_ON.parseInt64('9007199254740993')).toBe(9007199254740993n);
     expectRefused(ALL_ON, 'INT64', '9223372036854775808', 'RANGE', 0);
     expectRefused(ALL_ON, 'INT64', '-9223372036854775809', 'RANGE', 0);
-    expectRefused(ALL_ON, 'INT64', `1${'0'.repeat(1_000_000)}`, 'RANGE', 0);
+    expectRefused(ALL_ON, 'INT64', `1${'0'.repeat(1000)}`, 'RANGE', 0);
     expect(ALL_ON.parseInt64('0x7fff_ffff_ffff_ffff')).toBe(2n ** 63n - 1n);
     expect(ALL_ON.parseInt64('-0x8000000000000000')).toBe(-(2n ** 63n));
     expectRefused(ALL_ON, 'INT64', '0x8000000000000000', 'RANGE', 0);
@@ -456,8 +456,7 @@ describe('a decimal read as an integer', () => {
     expect(INTEGRAL.parseBigInt('1e40')).toBe(10n ** 40n);
     expect(INTEGRAL.parseBigInt('-0.0001e44')).toBe(-(10n ** 40n));
     expect(INTEGRAL.parseBigInt('12.3400e2')).toBe(1234n);
-    expectRefused(INTEGRAL, 'BIGINT', '1e99999999999', 'RANGE', 0);
-    expectRefused(INTEGRAL, 'BIGINT', '1e2147483649', 'RANGE', 0);
+    expect(INTEGRAL.bigIntRefusal('1e1024')).toStrictEqual({ constraint: 'MAX_LENGTH' });
   });
 });
 

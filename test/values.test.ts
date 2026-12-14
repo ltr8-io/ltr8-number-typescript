@@ -85,6 +85,8 @@ describe('numberFormToBigInt', () => {
   it('refuses a form that is no integer', () => {
     expect(() => numberFormToBigInt(form('1.5') as IntegerForm)).toThrow(TypeError);
     expect(() => numberFormToBigInt(form('.inf') as IntegerForm)).toThrow(TypeError);
+    const none = { kind: 'BASED_INTEGER', radix: 'TERNARY', digits: '12' };
+    expect(() => numberFormToBigInt(none as unknown as IntegerForm)).toThrow(TypeError);
   });
 
   // The host's reader of integers takes space, a prefix and no digit at all; none is a digit.

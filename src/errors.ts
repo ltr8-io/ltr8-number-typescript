@@ -1,4 +1,4 @@
-import { brokenLengthText, isLengthConstraint, type LengthConstraint } from './length.js';
+import { brokenLengthText, type LengthConstraint } from './length.js';
 import { quote } from './quoting.js';
 
 /**
@@ -30,7 +30,6 @@ export type NumberSyntaxReason = 'CHARACTER' | 'END' | 'DECIMAL' | 'SPECIAL_VALU
  * - `MAX_LENGTH`: the text is longer than the grammar's `maxLength`, whatever it holds; or, of
  *   `parseBigInt` with `allowIntegralDecimals`, a decimal is an integer of more digits than that,
  *   `1e128`.
- * - `LENGTH`: the text is not of the grammar's `length`, whatever it holds.
  * - `MIN`: the value is less than `min`.
  * - `EXCLUSIVE_MIN`: the value is not greater than `exclusiveMin`.
  * - `MAX`: the value is greater than `max`.
@@ -116,15 +115,16 @@ export class NumberConstraintError extends RangeError {
 
   /** `limit` is the value of an option on a length, which the message states. */
   constructor(constraint: NumberConstraint, text: string, limit?: number) {
-    super(
-      `${quote(text)} ${isLengthConstraint(constraint) ? brokenLengthText(text, constraint, limit) : broken(constraint)}`,
-    );
+    super(`${quote(text)} ${broken(constraint, text, limit)}`);
     this.constraint = constraint;
   }
 }
 
-function broken(constraint: Exclude<NumberConstraint, LengthConstraint>): string {
+function broken(constraint: NumberConstraint, text: string, limit: number | undefined): string {
   switch (constraint) {
+    case 'MIN_LENGTH':
+    case 'MAX_LENGTH':
+      return brokenLengthText(text, constraint, limit);
     case 'MIN':
       return 'is less than min';
     case 'EXCLUSIVE_MIN':
