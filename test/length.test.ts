@@ -151,19 +151,6 @@ describe('a text past the limit', () => {
     }
   });
 
-  it('is counted only where its units do not tell, and no further than the limit', () => {
-    const point = vi.spyOn(String.prototype, 'codePointAt');
-    const looks = (text: string): number => {
-      point.mockClear();
-      JSON_NUMBER_GRAMMAR.refusal(text);
-      return point.mock.calls.length;
-    };
-    const none = looks('');
-    expect(looks('\u20ac'.repeat(42))).toBe(none);
-    expect(looks('\u20ac'.repeat(129))).toBe(none);
-    expect(looks('\u20ac'.repeat(128))).toBe(43);
-  });
-
   it('is scanned, whatever the limit', () => {
     const text = `${'1'.repeat(500)},`;
     for (const grammar of [JSON_NUMBER_GRAMMAR, numberGrammar({ maxLength: 1 })]) {

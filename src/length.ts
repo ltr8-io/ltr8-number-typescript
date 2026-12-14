@@ -1,3 +1,5 @@
+import { isLongerThan, isShorterThan } from './utf8-length.js';
+
 /**
  * The lengths a grammar admits a text of, as they are settled: each is a count of the text's UTF-8
  * bytes, which of every text that is a number is its characters.
@@ -63,41 +65,15 @@ export function settledLengths(options: {
 /** The option on a text's length that refuses one, in the order they are judged. */
 export type LengthConstraint = 'MIN_LENGTH' | 'MAX_LENGTH';
 
-/**
- * The UTF-8 bytes of the text, counted no further than past `most`. A lone surrogate, which has
- * no UTF-8, counts three.
- */
-function bytesOf(text: string, most: number): number {
-  let bytes = 0;
-  for (let i = 0; i < text.length && bytes <= most; i++) {
-    const point = text.codePointAt(i) ?? 0;
-    if (point > 0xffff) {
-      bytes += 4;
-      i++;
-    } else {
-      bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : 3;
-    }
-  }
-  return bytes;
-}
-
-/**
- * Whether `text` is of more than `most` UTF-8 bytes. A text of `n` units is of `n` to `3n`, so only
- * one between is counted.
- */
-function isLonger(text: string, most: number): boolean {
-  return text.length > most || (text.length * 3 > most && bytesOf(text, most) > most);
-}
-
 /** The first length `text` is not of, or `undefined`. */
 export function brokenLength(
   text: string,
   { minLength, maxLength }: Lengths,
 ): LengthConstraint | undefined {
-  if (minLength !== undefined && !isLonger(text, minLength - 1)) {
+  if (minLength !== undefined && isShorterThan(text, minLength)) {
     return 'MIN_LENGTH';
   }
-  return isLonger(text, maxLength) ? 'MAX_LENGTH' : undefined;
+  return isLongerThan(text, maxLength) ? 'MAX_LENGTH' : undefined;
 }
 
 /** The limit a constraint is of, or `undefined` where it is on a value. */
@@ -126,7 +102,7 @@ export function brokenLengthText(
   if (limit === undefined) {
     return `is ${side} than ${option}`;
   }
-  return constraint === 'MAX_LENGTH' && !isLonger(text, limit)
+  return constraint === 'MAX_LENGTH' && !isLongerThan(text, limit)
     ? `is an integer of more digits than ${option}, ${String(limit)}`
     : `is ${side} than ${option}, ${String(limit)} UTF-8 bytes`;
 }
