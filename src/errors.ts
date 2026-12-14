@@ -28,8 +28,8 @@ export type NumberSyntaxReason = 'CHARACTER' | 'END' | 'DECIMAL' | 'SPECIAL_VALU
  *
  * - `MIN_LENGTH`: the text is shorter than the grammar's `minLength`, whatever it holds.
  * - `MAX_LENGTH`: the text is longer than the grammar's `maxLength`, whatever it holds; or, of
- *   `parseBigInt` with `allowIntegralDecimals`, a decimal is an integer of more digits than that,
- *   `1e128`.
+ *   `parseDecimal`, and of `parseBigInt` with `allowIntegralDecimals`, the value has more digits
+ *   than that when it is written out with no exponent, as `1e128` has.
  * - `MIN`: the value is less than `min`.
  * - `EXCLUSIVE_MIN`: the value is not greater than `exclusiveMin`.
  * - `MAX`: the value is greater than `max`.

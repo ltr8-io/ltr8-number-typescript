@@ -295,7 +295,7 @@ describe("a parser's refusals", () => {
     expect(parser.int64Refusal('9223372036854775808')).toEqual({ reason: 'RANGE', index: 0 });
     expect(parser.safeIntegerRefusal('9007199254740992')).toEqual({ reason: 'RANGE', index: 0 });
     expect(parser.numberRefusal('1e400')).toEqual({ reason: 'RANGE', index: 0 });
-    expect(parser.decimalRefusal('1e2147483649')).toEqual({ reason: 'RANGE', index: 0 });
+    expect(parser.decimalRefusal('1e2147483649')).toEqual({ constraint: 'MAX_LENGTH' });
     expect(parser.bigIntRefusal('.inf')).toEqual({ reason: 'SPECIAL_VALUE', index: 0 });
     expect(parser.int64Refusal('11')).toEqual({ constraint: 'MAX' });
     expect(parser.numberRefusal('.inf')).toEqual({ constraint: 'MAX' });
@@ -329,7 +329,8 @@ describe("a parser's refusals", () => {
       max: DECIMALS.parseDecimal('1000'),
     });
     expect(parser.bigIntRefusal('1e100000000')).toEqual({ constraint: 'MAX_LENGTH' });
-    expect(parser.decimalRefusal('1e100000000')).toEqual({ constraint: 'MAX' });
+    expect(parser.decimalRefusal('1e100000000')).toEqual({ constraint: 'MAX_LENGTH' });
+    expect(parser.decimalRefusal('1e1023')).toEqual({ constraint: 'MAX' });
     expect(parser.numberRefusal('1e100000000')).toEqual({ reason: 'RANGE', index: 0 });
   });
 

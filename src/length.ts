@@ -90,7 +90,7 @@ export function limitOf(constraint: string, lengths: Lengths): number | undefine
 
 /**
  * What a text refused for a length is, in words, after the text itself. `limit` is the option's
- * value. A text within `maxLength` that is refused for it names an integer of more digits.
+ * value. A text within `maxLength` that is refused for it names a number of more digits.
  */
 export function brokenLengthText(
   text: string,
@@ -103,6 +103,6 @@ export function brokenLengthText(
     return `is ${side} than ${option}`;
   }
   return constraint === 'MAX_LENGTH' && !isLongerThan(text, limit)
-    ? `is an integer of more digits than ${option}, ${String(limit)}`
+    ? `is a number of more digits than ${option}, ${String(limit)}`
     : `is ${side} than ${option}, ${String(limit)} UTF-8 bytes`;
 }

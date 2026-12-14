@@ -32,7 +32,8 @@ describe('complexFormToComplex', () => {
     ['-2.5j', [0n, 0], [-25n, -1]],
     ['+2.5j', [0n, 0], [25n, -1]],
     ['1e+5i', [0n, 0], [1n, 5]],
-    ['0e3j', [0n, 0], [0n, 3]],
+    ['0e3j', [0n, 0], [0n, 0]],
+    ['1e1023-1e-1023j', [1n, 1023], [-1n, -1023]],
     ['.5i', [0n, 0], [5n, -1]],
     ['-0i', [0n, 0], [0n, 0]],
   ];
@@ -53,9 +54,15 @@ describe('complexFormToComplex', () => {
     }
   });
 
-  it('refuses a part whose exponent is not a safe integer', () => {
-    expect(() => complexFormToComplex(form('1e9007199254740992i'))).toThrow(RangeError);
-    expect(() => complexFormToComplex(form('1e-9007199254740992+2i'))).toThrow(RangeError);
+  it('refuses the whole where either part has more than 1,024 digits when written out', () => {
+    const refused = new RangeError('the decimal has more than 1024 digits when written out');
+    for (const text of ['1e1024i', '2-1e1024i', '1e-1024+2i', '1e9007199254740992i']) {
+      expect(() => complexFormToComplex(form(text)), text).toThrow(refused);
+    }
+    const digits = '9'.repeat(1024);
+    const imaginary = { unscaled: 10n ** 1024n - 1n, exponent: 0 };
+    expect(complexFormToComplex({ imaginaryMagnitude: digits }).imaginary).toStrictEqual(imaginary);
+    expect(() => complexFormToComplex({ imaginaryMagnitude: `${digits}9` })).toThrow(refused);
   });
 
   // A magnitude has no sign, no prefix and no unit of its own, and is not a special value.

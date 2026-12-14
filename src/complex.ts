@@ -1,7 +1,7 @@
 import type { Decimal } from './decimal.js';
 import type { ComplexForm, NumberSign } from './forms.js';
 import { MATCH, number, numberForm, refusal, type Switches } from './scanner.js';
-import { numberFormToBigInt, numberFormToDecimal } from './values.js';
+import { heldDecimal } from './values.js';
 
 /**
  * An exact complex number: a real part and an imaginary part, each an exact decimal with the
@@ -42,16 +42,10 @@ function part(sign: NumberSign | undefined, magnitude: string): Decimal {
   if (form.sign !== undefined) {
     throw new RangeError(NOT_A_MAGNITUDE);
   }
-  let unscaled: bigint;
-  let exponent: number;
-  if (form.kind === 'INTEGER') {
-    unscaled = numberFormToBigInt(form);
-    exponent = 0;
-  } else if (form.kind === 'FLOAT') {
-    ({ unscaled, exponent } = numberFormToDecimal(form));
-  } else {
+  if (form.kind !== 'INTEGER' && form.kind !== 'FLOAT') {
     throw new RangeError(NOT_A_MAGNITUDE);
   }
+  const { unscaled, exponent } = heldDecimal(form);
   return Object.freeze({ unscaled: sign === 'MINUS' ? -unscaled : unscaled, exponent });
 }
 
@@ -60,9 +54,9 @@ function part(sign: NumberSign | undefined, magnitude: string): Decimal {
  * `3+4i` is 3 and 4, `-3.5-2e1j` is -3.5 and -2e1, and `-2.5j`, which has no real part, is 0
  * and -2.5.
  *
- * @throws RangeError if the scale of a part, as `numberFormToDecimal` reads it, is outside -2^31
- *   to 2^31 - 1, or if a magnitude is not an unsigned integer or float, which no form the grammar
- *   gives has
+ * @throws RangeError if a part has more than 1,024 digits when it is written out, as
+ *   `numberFormToDecimal` counts them, or if a magnitude is not an unsigned integer or float, which
+ *   no form the grammar gives has
  */
 export function complexFormToComplex(form: ComplexForm): Complex {
   return Object.freeze({

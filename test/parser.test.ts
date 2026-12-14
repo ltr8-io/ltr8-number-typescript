@@ -13,7 +13,7 @@ import {
   type NumberParser,
   type NumberSyntaxReason,
 } from '../src/index.js';
-import { ALL_ON as ALL_ON_GRAMMAR, fuzz, grammarOf, seeded } from './grammars.js';
+import { ALL_ON as ALL_ON_GRAMMAR, fuzz, grammarOf, JSON_LONGEST, seeded } from './grammars.js';
 
 /**
  * A read straight to a value answers what the form of the text is worth, and refuses, with a
@@ -286,6 +286,7 @@ describe('a read straight to a value', () => {
   it('reads a number as the host writes it', () => {
     const random = seeded(20261210);
     const view = new DataView(new ArrayBuffer(8));
+    const longest = numberParser({ grammar: JSON_LONGEST });
     for (let i = 0; i < 8_000; i++) {
       view.setUint32(0, Math.floor(random() * 0x100000000));
       view.setUint32(4, Math.floor(random() * 0x100000000));
@@ -295,7 +296,7 @@ describe('a read straight to a value', () => {
       }
       const text = String(value);
       expect(JSON_PARSER.parseNumber(text)).toBe(value);
-      expect(decimalToNumber(JSON_PARSER.parseDecimal(text))).toBe(value);
+      expect(decimalToNumber(longest.parseDecimal(text))).toBe(value);
     }
   });
 });
@@ -461,31 +462,15 @@ describe('a decimal read as an integer', () => {
 });
 
 describe('parseDecimal', () => {
-  it('keeps the digits as written, and refuses an exponent whose scale is past 32 bits', () => {
+  it('keeps the digits as written, and is never RANGE', () => {
     expect(ALL_ON.parseDecimal('1.50')).toStrictEqual({ unscaled: 150n, exponent: -2 });
     expect(ALL_ON.parseDecimal('1e3')).toStrictEqual({ unscaled: 1n, exponent: 3 });
     expect(ALL_ON.parseDecimal('.5')).toStrictEqual({ unscaled: 5n, exponent: -1 });
     expect(ALL_ON.parseDecimal('-0.0')).toStrictEqual({ unscaled: 0n, exponent: -1 });
     expect(ALL_ON.parseDecimal('-12')).toStrictEqual({ unscaled: -12n, exponent: 0 });
-    // A scale, the fraction digits less the exponent, of -2^31 to 2^31 - 1.
-    expect(ALL_ON.parseDecimal('1e2147483648')).toStrictEqual({
-      unscaled: 1n,
-      exponent: 2147483648,
-    });
-    expect(ALL_ON.parseDecimal('-1e-2147483647')).toStrictEqual({
-      unscaled: -1n,
-      exponent: -2147483647,
-    });
-    expect(ALL_ON.parseDecimal('1.5e-2147483646')).toStrictEqual({
-      unscaled: 15n,
-      exponent: -2147483647,
-    });
-    expectRefused(ALL_ON, 'DECIMAL', '1e2147483649', 'RANGE', 0);
-    expectRefused(ALL_ON, 'DECIMAL', '0e2147483649', 'RANGE', 0);
-    expectRefused(ALL_ON, 'DECIMAL', '1e-2147483648', 'RANGE', 0);
-    expectRefused(ALL_ON, 'DECIMAL', '1.5e-2147483647', 'RANGE', 0);
-    expectRefused(ALL_ON, 'DECIMAL', '1e9007199254740992', 'RANGE', 0);
-    expectRefused(ALL_ON, 'DECIMAL', '-0.0e-99999999999999999999999999', 'RANGE', 0);
+    for (const text of ['1e1024', '1e-1024', '0e-1024', '1e2147483649', '-0.0e-999999999999999']) {
+      expect(ALL_ON.decimalRefusal(text), text).toStrictEqual({ constraint: 'MAX_LENGTH' });
+    }
     expect(ALL_ON.parseDecimal('123_456_789_012_345_678_901_234_567_890')).toStrictEqual({
       unscaled: 123456789012345678901234567890n,
       exponent: 0,

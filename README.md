@@ -98,10 +98,11 @@ and a `tryParse` throws nothing, whatever it is given.
 
 ### How long a text may be
 
-| What is read                                                                  | Default | At most | Counted in                                                                                                  |
-| ----------------------------------------------------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------------------------- |
-| A number, rational, complex number or hex float                               | 128     | 1,024   | UTF-8 bytes of the text, every sign, point, separator and letter among them                                 |
-| An integer read from a decimal, by `parseBigInt` with `allowIntegralDecimals` | 128     | 1,024   | UTF-8 bytes of the text, and then digits of the integer, those an exponent adds among them: `1e128` has 129 |
+| What is read                                                                  | Default | At most | Counted in                                                                                                              |
+| ----------------------------------------------------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| A number, rational, complex number or hex float                               | 128     | 1,024   | UTF-8 bytes of the text, every sign, point, separator and letter among them                                             |
+| An integer read from a decimal, by `parseBigInt` with `allowIntegralDecimals` | 128     | 1,024   | UTF-8 bytes of the text, and then digits of the integer, those an exponent adds among them: `1e128` has 129             |
+| A decimal, by `parseDecimal`                                                  | 128     | 1,024   | UTF-8 bytes of the text, and then digits of the decimal written out with no exponent: `1e128` has 129, and `1e-128` too |
 
 Both limits are this library's and no standard's. Every integer of 256 bits fits the default, in
 decimal or hexadecimal, with a separator every three digits, and a grammar takes a longer one, up to
@@ -116,6 +117,13 @@ JSON_NUMBER_GRAMMAR.refusal('9'.repeat(617)); // { constraint: 'MAX_LENGTH' }
 A longer number is for a reader of its own, and `maxLength` takes no word for no limit. The length
 is the text's UTF-8 bytes, the same in every language, and for every number that is its characters.
 It bounds the work a text costs and not the value, which `max` does.
+
+An exponent makes a long number of a short text, which is why an exact integer and an exact decimal
+are held to the limit on their digits too. The message then says `is a number of more digits than
+maxLength, 128`. So `decimalText` writes a decimal read from `1e127` in 128 digits, and none read
+from an exponent in more. `parseNumber` rounds, and reads `1e200` and `1e-200`. A form keeps its
+exponent as it is written, and `numberFormToDecimal` and `complexFormToComplex` throw a `RangeError`
+for a decimal of more than 1,024 digits.
 
 A text past the limit is refused before any of it is read as a number, so it may be one or not. It
 is refused for the constraint `MAX_LENGTH`: a `NumberConstraintError`, whose message says `is longer

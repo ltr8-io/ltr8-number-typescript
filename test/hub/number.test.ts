@@ -12,7 +12,6 @@ import {
   type NumberForm,
   type NumberGrammar,
   numberFormToBigInt,
-  numberFormToDecimal,
   numberGrammar,
   numberOptionViolations,
   type NumberParser,
@@ -173,6 +172,11 @@ function signText(sign: NumberSign): string {
   return sign === 'PLUS' ? '+' : '-';
 }
 
+/** A run of digits with its separators left out, and none where the form has no such run. */
+function plain(run: string | undefined): string {
+  return (run ?? '').replaceAll('_', '');
+}
+
 function formJson(form: NumberForm): Json {
   const sign = form.sign === undefined ? {} : { sign: signText(form.sign) };
   switch (form.kind) {
@@ -192,7 +196,11 @@ function formJson(form: NumberForm): Json {
         value: numberFormToBigInt(form).toString(),
       };
     case 'FLOAT': {
-      const value = numberFormToDecimal(form);
+      // The form as written, whatever its exponent: the exact value it is read on to is held to a
+      // count of digits, and no case states it.
+      const fraction = plain(form.fractionDigits);
+      const digits = BigInt(plain(form.integerPart) + fraction);
+      const exponent = Number(plain(form.exponent?.digits));
       return {
         ...sign,
         kind: 'float',
@@ -202,8 +210,8 @@ function formJson(form: NumberForm): Json {
         ...(form.exponent?.sign === undefined
           ? {}
           : { exponent_sign: signText(form.exponent.sign) }),
-        unscaled: value.unscaled.toString(),
-        scale: 0 - value.exponent,
+        unscaled: (form.sign === 'MINUS' ? -digits : digits).toString(),
+        scale: fraction.length - (form.exponent?.sign === 'MINUS' ? -exponent : exponent),
       };
     }
     case 'SPECIAL_VALUE':
