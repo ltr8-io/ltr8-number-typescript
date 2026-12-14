@@ -199,24 +199,23 @@ Each is easy to break silently; the test that holds it is named.
 - **With every switch off the grammar is exactly RFC 8259's `number`**, of a text whose length the
   grammar admits (`json-grammar.test.ts`).
 - **A switch only adds texts, and never changes a form** (`switches.test.ts`).
-- **A text of a length the grammar does not admit is refused before any character is read**, by every
-  read but a scan, as a constraint and never as a syntax error. `minLength`, `maxLength` and `length`
-  are of `String.prototype.length`, and `maxLength` is 128 where neither it nor a `length` is given.
-  `parseBigInt` holds `maxLength` on the digits of an integer it reads from a decimal too, before the
-  integer is made. `README.md` states the figure (`length.test.ts`).
+- **A text of a length the grammar does not admit is refused before any character is read**, by
+  every read but a scan, as a constraint and never as a syntax error. `minLength` and `maxLength`
+  are of `String.prototype.length`, and `maxLength` is 1 to 1,024, 128 by default. `parseBigInt`
+  holds `maxLength` on the digits of an integer it reads from a decimal too, before the integer is
+  made. `README.md` states the figures (`length.test.ts`).
 - **Equal values read equal, and a form keeps what was written** (`grammar.test.ts`,
   `values.test.ts`).
 - **A bound and a step judge the exact value of the text**, never the binary64 it rounds to, so the
   five reads of one text agree (`constraints.test.ts`).
 - **A hostile exponent builds no large integer**: `1e999999999` is judged by its digits and its
   exponent (`constraints.test.ts`, `refusal.test.ts`).
-- **A read answers its value or its refusal, and never the host's error**, whatever the text's length.
-  A host holds no `bigint` past a length of its own, so a bounded target refuses by the count of
-  significant digits, and a bound and a step judge the digits, of any radix, and not an integer of
-  them. `parseBigInt` and `parseDecimal` alone make an integer as long as the text, and answer `RANGE`
-  where the host cannot: `parseDecimal` before the bounds, `parseBigInt` after them (`long.test.ts`, on
-  a stand-in for a host that holds little; `based.test.ts`). A `multipleOf` of some 160,000 digits or
-  more is the exception, on JavaScriptCore, and the limit on a text's length does not prevent it.
+- **A read answers its value or its refusal, and never the host's error**, whatever the text's
+  length (`length.test.ts`).
+- **Every limit is one that every host holds with no code of its own.** A bound or a step has at
+  most 1,024 digits and an exponent of -8,192 to 8,192, and one past either makes no parser
+  (`constraints.test.ts`). A higher limit is not a figure to change alone: where it needs a chunked
+  read, or a rule for one host, it is too high.
 - **A read loses nothing silently**: only `parseNumber` rounds, and a value past the target is
   `RANGE` (`parser.test.ts`).
 - **A scan gives back nothing it took**: `1.` refuses, and does not end at the `1`
