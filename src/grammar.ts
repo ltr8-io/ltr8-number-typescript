@@ -159,7 +159,10 @@ export interface NumberGrammar {
    * `0x1.000001000000001p0` reads as 1, where the binary32 nearest it is 1 + 2^-23.
    */
   readonly parseBinary32: (text: string) => number;
-  /** The binary32 nearest the value `text` names in full, as {@link parseBinary32} reads it, or `undefined`. */
+  /**
+   * The binary32 nearest the value `text` names in full, as {@link parseBinary32} reads it, or
+   * `undefined`.
+   */
   readonly tryParseBinary32: (text: string) => number | undefined;
   /** Whether `text` is in full a `number` or a `hex-float`. */
   readonly isBinary32: (text: string) => boolean;

@@ -70,13 +70,13 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  * to, the count of its fraction digits less its exponent in 32 bits, so that the ports refuse
  * the same texts.
  *
- * **The length.** A text shorter than the grammar's `minLength`, or longer than its `maxLength`, 128
- * unless the grammar was given another, is refused by every read for the constraint `MIN_LENGTH` or
- * `MAX_LENGTH`, judged in that order and before any character is read. The two are of the text and
- * not of the value, but that `parseBigInt` holds `maxLength` on the digits of an integer it reads
- * from a decimal too, those the exponent adds among them, before the integer is made: by default
- * `1e127` is read and `1e128` refused. It is judged after `DECIMAL` and before the bounds, which
- * raise no limit.
+ * **The length.** A text shorter than the grammar's `minLength`, or longer than its `maxLength`,
+ * 128 unless the grammar was given another, is refused by every read for the constraint
+ * `MIN_LENGTH` or `MAX_LENGTH`, judged in that order and before any character is read. The two are
+ * of the text and not of the value, but that `parseBigInt` holds `maxLength` on the digits of an
+ * integer it reads from a decimal too, those the exponent adds among them, before the integer is
+ * made: by default `1e127` is read and `1e128` refused. It is judged after `DECIMAL` and before the
+ * bounds, which raise no limit.
  *
  * **The constraints.** A value its target holds is then judged against the lower bound, `min` or
  * `exclusiveMin`, the upper, `max` or `exclusiveMax`, and then `multipleOf`, and is refused for
@@ -122,7 +122,9 @@ export interface NumberParser {
   readonly parseSafeInteger: (text: string) => number;
   /** The integer `text` names, as a `number` that is it exactly, or `undefined`. */
   readonly tryParseSafeInteger: (text: string) => number | undefined;
-  /** Why and where {@link parseSafeInteger} would refuse `text`, or `undefined` where it would not. */
+  /**
+   * Why and where {@link parseSafeInteger} would refuse `text`, or `undefined` where it would not.
+   */
   readonly safeIntegerRefusal: (text: string) => NumberRefusal | undefined;
 
   /** The integer `text` names, of -2^63 to 2^63 - 1. */
