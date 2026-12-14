@@ -88,3 +88,49 @@ export function exactOf(value: Decimal): Exact {
 export function compareExact(a: Exact, b: Exact): number {
   return compareWritten(writtenOf(a), writtenOf(b));
 }
+
+/**
+ * A finite value as a hexadecimal float writes it: `mantissa`, never negative, times two to the
+ * power `exponent`, which is of any size.
+ */
+export interface Binary {
+  readonly negative: boolean;
+  readonly mantissa: bigint;
+  readonly exponent: bigint;
+}
+
+const BITS_PER_DIGIT = Math.log2(10);
+
+/**
+ * Orders a value written in binary and one written in decimal, as {@link compareWritten} does. Where
+ * the size of the two decides, as it does of every exponent far from the other's, no power is
+ * multiplied out: a power of two of a few characters has tens of thousands of digits.
+ */
+export function compareBinary(a: Binary, b: Written): number {
+  if (a.mantissa !== 0n && b.digits !== '' && a.negative === b.negative) {
+    const sign = a.negative ? -1 : 1;
+    // `a` is at least two to the power `lead` and less than twice that, and `b` less than ten to
+    // the power `place` and at least a tenth of that. The 1 and the 2 are more than the rounding.
+    const lead = Number(BigInt(a.mantissa.toString(2).length) + a.exponent) - 1;
+    const place = b.digits.length + Number(b.exponent);
+    if (lead > place * BITS_PER_DIGIT + 1) {
+      return sign;
+    }
+    if (lead < (place - 1) * BITS_PER_DIGIT - 2) {
+      return -sign;
+    }
+  } else if (a.mantissa !== 0n) {
+    // One is of the other sign, or zero.
+    return a.negative ? -1 : 1;
+  }
+  return compareWritten(writtenBinary(a), b);
+}
+
+function writtenBinary({ negative, mantissa, exponent }: Binary): Written {
+  // A negative power of two is that power of five over the same power of ten.
+  return mantissa === 0n
+    ? written(negative, '', 0n)
+    : exponent >= 0n
+      ? written(negative, (mantissa << exponent).toString(), 0n)
+      : written(negative, (mantissa * 5n ** -exponent).toString(), exponent);
+}

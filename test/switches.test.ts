@@ -166,7 +166,7 @@ describe('the switches of a grammar', () => {
       for (const grammar of grammars) {
         if (
           grammar.isValid(text) !== (grammar.tryParse(text) !== undefined) ||
-          grammar.isHexFloat(text) !== (grammar.tryParseHexFloat(text) !== undefined) ||
+          grammar.isHexFloat(text) !== (ENTRY_POINTS.HEX_FLOAT(grammar, text) !== undefined) ||
           grammar.isRational(text) !== (grammar.tryParseRational(text) !== undefined) ||
           grammar.isComplex(text) !== (grammar.tryParseComplex(text) !== undefined)
         ) {
@@ -220,20 +220,12 @@ describe('numberGrammar', () => {
   });
 
   it('has entry points that read apart from it', () => {
-    const {
-      parse,
-      tryParse,
-      isValid,
-      isHexFloat,
-      tryParseHexFloat,
-      tryParseRational,
-      tryParseComplex,
-    } = numberGrammar({ allowPlusSign: true });
+    const { parse, tryParse, isValid, isHexFloat, tryParseRational, tryParseComplex } =
+      numberGrammar({ allowPlusSign: true });
     expect(parse('+1')).toStrictEqual({ kind: 'INTEGER', sign: 'PLUS', digits: '1' });
     expect(tryParse('+1')).toStrictEqual({ kind: 'INTEGER', sign: 'PLUS', digits: '1' });
     expect(isValid('+1')).toBe(true);
     expect(isHexFloat('+0x1p0')).toBe(true);
-    expect(tryParseHexFloat('+0x1p0')).toBeDefined();
     expect(tryParseRational('+1/2')).toBeDefined();
     expect(tryParseComplex('+1i')).toBeDefined();
   });

@@ -1,10 +1,12 @@
 import type { Decimal } from './decimal.js';
 import type { NumberConstraint } from './errors.js';
 import {
+  compareBinary,
   compareExact,
   compareWritten,
   exactOf,
   writtenOf,
+  type Binary,
   type Exact,
   type Written,
 } from './exact.js';
@@ -237,21 +239,45 @@ export function numberOptionViolations(
  */
 const MOST_PLACES = 3402n;
 
-/**
- * Whether `value` is an integer multiple of the step: whether the step's digits divide the
- * value's, once the two are at one exponent.
- */
+/** Whether `value` is an integer multiple of the step. */
 function isMultiple(value: Written, step: Exact): boolean {
   if (value.digits === '') {
     return true;
   }
-  const places = value.exponent - step.exponent;
   // The value's last digit is not zero, so a step of a higher place does not divide it.
+  return (
+    value.exponent >= step.exponent &&
+    divides(step, { unscaled: BigInt(value.digits), exponent: value.exponent })
+  );
+}
+
+/** Whether the step's digits divide the value's, once the two are at one exponent. */
+function divides({ unscaled, exponent }: Exact, value: Exact): boolean {
+  const places = value.exponent - exponent;
   if (places < 0n) {
-    return false;
+    return value.unscaled % (unscaled * 10n ** -places) === 0n;
   }
   const scale = 10n ** (places < MOST_PLACES ? places : MOST_PLACES);
-  return ((BigInt(value.digits) % step.unscaled) * scale) % step.unscaled === 0n;
+  return ((value.unscaled % unscaled) * scale) % unscaled === 0n;
+}
+
+/**
+ * {@link isMultiple} of a value written in binary. No power of two is made that is past the twos a
+ * step may have among its factors, and no negative one past the step's own places.
+ */
+function isBinaryMultiple({ mantissa, exponent }: Binary, step: Exact): boolean {
+  if (mantissa === 0n) {
+    return true;
+  }
+  const twos = BigInt((mantissa & -mantissa).toString(2).length - 1);
+  const odd = mantissa >> twos;
+  const power = twos + exponent;
+  if (power >= 0n) {
+    const most = MOST_PLACES + (step.exponent > 0n ? step.exponent : 0n);
+    return divides(step, { unscaled: odd << (power < most ? power : most), exponent: 0n });
+  }
+  // An odd number over a power of two has as many decimal places as that power.
+  return power >= step.exponent && divides(step, { unscaled: odd * 5n ** -power, exponent: power });
 }
 
 /**
@@ -310,23 +336,40 @@ export function judge(
   constraints: Constraints | undefined,
   value: Written,
 ): NumberConstraint | undefined {
+  return firstBroken(constraints, value, compareWritten, isMultiple);
+}
+
+/** {@link judge} of a value written in binary. */
+export function judgeBinary(
+  constraints: Constraints | undefined,
+  value: Binary,
+): NumberConstraint | undefined {
+  return firstBroken(constraints, value, compareBinary, isBinaryMultiple);
+}
+
+function firstBroken<V>(
+  constraints: Constraints | undefined,
+  value: V,
+  compare: (value: V, bound: Written) => number,
+  multiple: (value: V, step: Exact) => boolean,
+): NumberConstraint | undefined {
   if (constraints === undefined) {
     return undefined;
   }
   const { lower, upper, step } = constraints;
   if (lower !== undefined) {
-    const order = compareWritten(value, lower);
+    const order = compare(value, lower);
     if (constraints.lowerConstraint === 'EXCLUSIVE_MIN' ? order <= 0 : order < 0) {
       return constraints.lowerConstraint;
     }
   }
   if (upper !== undefined) {
-    const order = compareWritten(value, upper);
+    const order = compare(value, upper);
     if (constraints.upperConstraint === 'EXCLUSIVE_MAX' ? order >= 0 : order > 0) {
       return constraints.upperConstraint;
     }
   }
-  return step !== undefined && !isMultiple(value, step) ? 'MULTIPLE_OF' : undefined;
+  return step !== undefined && !multiple(value, step) ? 'MULTIPLE_OF' : undefined;
 }
 
 /**

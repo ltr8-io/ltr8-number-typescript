@@ -38,7 +38,6 @@ const expected = [
   'decimalText',
   'decimalToNumber',
   'floatText',
-  'hexFloatFormToNumber',
   'numberFormToBigInt',
   'numberFormToDecimal',
   'numberFormToNumber',

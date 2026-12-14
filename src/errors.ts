@@ -16,7 +16,8 @@ import { quote } from './quoting.js';
  *   `1e-1`). The index is the point, or the `e` of the exponent where there is no point.
  * - `SPECIAL_VALUE`: `.nan` or an infinity read to a target that has none. The index is 0, the
  *   first character of the number.
- * - `RANGE`: a value the target does not hold. The index is 0, the first character of the number.
+ * - `RANGE`: a value the target does not hold: an integer past it, or, with `refuseOverflow`, a
+ *   finite number that rounds to an infinity. The index is 0, the first character of the number.
  *
  * A grammar refuses with the first two only; the other three are a parser's.
  */

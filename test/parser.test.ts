@@ -19,12 +19,20 @@ import { ALL_ON as ALL_ON_GRAMMAR, fuzz, grammarOf, JSON_LONGEST, seeded } from 
  * A read straight to a value answers what the form of the text is worth, and refuses, with a
  * reason and an index, what its target does not hold.
  */
-type Target = 'SAFE_INTEGER' | 'INT64' | 'NUMBER' | 'BIGINT' | 'DECIMAL';
+type Target = 'SAFE_INTEGER' | 'INT64' | 'NUMBER' | 'BINARY32' | 'BIGINT' | 'DECIMAL';
 
-const TARGETS: readonly Target[] = ['SAFE_INTEGER', 'INT64', 'NUMBER', 'BIGINT', 'DECIMAL'];
+const TARGETS: readonly Target[] = [
+  'SAFE_INTEGER',
+  'INT64',
+  'NUMBER',
+  'BINARY32',
+  'BIGINT',
+  'DECIMAL',
+];
 
 const ALL_ON = numberParser({ grammar: ALL_ON_GRAMMAR });
 const INTEGRAL = numberParser({ grammar: ALL_ON_GRAMMAR, allowIntegralDecimals: true });
+const REFUSING = numberParser({ grammar: ALL_ON_GRAMMAR, refuseOverflow: true });
 const JSON_PARSER = numberParser({ grammar: JSON_NUMBER_GRAMMAR });
 
 const MAX = Number.MAX_SAFE_INTEGER;
@@ -52,6 +60,7 @@ const PARSES = {
   SAFE_INTEGER: (parser: NumberParser) => parser.parseSafeInteger,
   INT64: (parser: NumberParser) => parser.parseInt64,
   NUMBER: (parser: NumberParser) => parser.parseNumber,
+  BINARY32: (parser: NumberParser) => parser.parseBinary32,
   BIGINT: (parser: NumberParser) => parser.parseBigInt,
   DECIMAL: (parser: NumberParser) => parser.parseDecimal,
 } as const;
@@ -60,6 +69,7 @@ const TRIES = {
   SAFE_INTEGER: (parser: NumberParser) => parser.tryParseSafeInteger,
   INT64: (parser: NumberParser) => parser.tryParseInt64,
   NUMBER: (parser: NumberParser) => parser.tryParseNumber,
+  BINARY32: (parser: NumberParser) => parser.tryParseBinary32,
   BIGINT: (parser: NumberParser) => parser.tryParseBigInt,
   DECIMAL: (parser: NumberParser) => parser.tryParseDecimal,
 } as const;
@@ -81,15 +91,19 @@ function read(parser: NumberParser, target: Target, text: string): string {
 /** The largest exponent the oracle multiplies out. */
 const LARGEST_EXPONENT = 10_000;
 
-/** A `number` keeps the sign written on a zero, which the exact value has lost. */
-function nearest(value: number, negative: boolean): string {
-  if (!Number.isFinite(value)) {
+/**
+ * The float of `target` nearest a finite value, from the binary64 nearest it. A `number` keeps the
+ * sign written on a zero, which the exact value has lost.
+ */
+function nearest(parser: NumberParser, value: number, target: Target, negative: boolean): string {
+  const float = target === 'BINARY32' ? Math.fround(value) : value;
+  if (!Number.isFinite(float) && parser.options.refuseOverflow) {
     return refusedAs('RANGE', 0);
   }
-  return told(value === 0 ? (negative ? -0 : 0) : value);
+  return told(float === 0 ? (negative ? -0 : 0) : float);
 }
 
-function integer(value: bigint, target: Target, negative: boolean): string {
+function integer(parser: NumberParser, value: bigint, target: Target, negative: boolean): string {
   switch (target) {
     case 'SAFE_INTEGER':
       return value >= BigInt(MIN) && value <= BigInt(MAX)
@@ -102,7 +116,8 @@ function integer(value: bigint, target: Target, negative: boolean): string {
     case 'DECIMAL':
       return told({ unscaled: value, exponent: 0 });
     case 'NUMBER':
-      return nearest(Number(value), negative);
+    case 'BINARY32':
+      return nearest(parser, Number(value), target, negative);
   }
 }
 
@@ -118,24 +133,24 @@ function decimal(
   if (target === 'DECIMAL') {
     return told(value);
   }
-  if (target === 'NUMBER') {
-    return nearest(decimalToNumber(value), negative);
+  if (target === 'NUMBER' || target === 'BINARY32') {
+    return nearest(parser, decimalToNumber(value), target, negative);
   }
   if (!parser.options.allowIntegralDecimals) {
     return refusedAs('DECIMAL', marker);
   }
   if (value.unscaled === 0n) {
-    return integer(0n, target, negative);
+    return integer(parser, 0n, target, negative);
   }
   if (value.exponent >= 0) {
     if (value.exponent > LARGEST_EXPONENT) {
       return target === 'BIGINT' ? undefined : refusedAs('RANGE', 0);
     }
-    return integer(value.unscaled * 10n ** BigInt(value.exponent), target, negative);
+    return integer(parser, value.unscaled * 10n ** BigInt(value.exponent), target, negative);
   }
   const divisor = 10n ** BigInt(-value.exponent);
   return value.unscaled % divisor === 0n
-    ? integer(value.unscaled / divisor, target, negative)
+    ? integer(parser, value.unscaled / divisor, target, negative)
     : refusedAs('DECIMAL', marker);
 }
 
@@ -159,7 +174,7 @@ function expected(parser: NumberParser, target: Target, text: string): string | 
   const negative = text.startsWith('-');
   switch (form.kind) {
     case 'SPECIAL_VALUE':
-      if (target !== 'NUMBER') {
+      if (target !== 'NUMBER' && target !== 'BINARY32') {
         return refusedAs('SPECIAL_VALUE', 0);
       }
       return told(
@@ -167,7 +182,7 @@ function expected(parser: NumberParser, target: Target, text: string): string | 
       );
     case 'INTEGER':
     case 'BASED_INTEGER':
-      return integer(numberFormToBigInt(form), target, negative);
+      return integer(parser, numberFormToBigInt(form), target, negative);
     case 'FLOAT':
       return decimal(parser, form, target, text, negative);
   }
@@ -249,7 +264,11 @@ describe('a read straight to a value', () => {
     for (let mask = 0; mask < 32; mask++) {
       const grammar: NumberGrammar = grammarOf(mask);
       const strict = numberParser({ grammar });
-      const integral = numberParser({ grammar, allowIntegralDecimals: true });
+      const integral = numberParser({
+        grammar,
+        allowIntegralDecimals: true,
+        refuseOverflow: true,
+      });
       for (const text of texts) {
         disagreements(strict, text, wrong);
         disagreements(integral, text, wrong);
@@ -264,6 +283,7 @@ describe('a read straight to a value', () => {
     for (const text of fuzzed(3_000)) {
       disagreements(ALL_ON, text, wrong);
       disagreements(INTEGRAL, text, wrong);
+      disagreements(REFUSING, text, wrong);
     }
     expect(wrong).toEqual([]);
   }, 60_000);
@@ -390,14 +410,14 @@ describe('a radix and separators', () => {
 });
 
 describe('parseNumber', () => {
-  it('refuses only what rounds to an infinity', () => {
+  it('answers the nearest, which may be an infinity or a zero', () => {
     expect(ALL_ON.parseNumber('1e308')).toBe(1e308);
-    expectRefused(ALL_ON, 'NUMBER', '1e309', 'RANGE', 0);
-    expectRefused(ALL_ON, 'NUMBER', '-1e309', 'RANGE', 0);
+    expect(ALL_ON.parseNumber('1e309')).toBe(Infinity);
+    expect(ALL_ON.parseNumber('-1e309')).toBe(-Infinity);
     expect(ALL_ON.parseNumber('1.7976931348623157e308')).toBe(Number.MAX_VALUE);
     expect(ALL_ON.parseNumber('1.7976931348623158e308')).toBe(Number.MAX_VALUE);
-    expectRefused(ALL_ON, 'NUMBER', '1.7976931348623159e308', 'RANGE', 0);
-    expectRefused(ALL_ON, 'NUMBER', `1${'0'.repeat(400)}`, 'RANGE', 0);
+    expect(ALL_ON.parseNumber('1.7976931348623159e308')).toBe(Infinity);
+    expect(ALL_ON.parseNumber(`-1${'0'.repeat(400)}`)).toBe(-Infinity);
     expect(ALL_ON.parseNumber('4.9e-324')).toBe(Number.MIN_VALUE);
     expect(ALL_ON.parseNumber('2e-324')).toBe(0);
     expect(ALL_ON.parseNumber('-2e-324')).toBe(-0);
@@ -496,15 +516,19 @@ describe('a text that is no number', () => {
     expectRefused(ALL_ON, 'BIGINT', '1/2', 'CHARACTER', 1);
     expectRefused(ALL_ON, 'DECIMAL', '3+4i', 'CHARACTER', 1);
     expectRefused(ALL_ON, 'NUMBER', '0x1p3', 'CHARACTER', 3);
+    expectRefused(ALL_ON, 'BINARY32', '0x1p3', 'CHARACTER', 3);
+    expectRefused(JSON_PARSER, 'BINARY32', '0x1p3', 'CHARACTER', 1);
   });
 });
 
 describe('numberParser', () => {
-  it('states the grammar it reads by and its option as decided', () => {
+  it('states the grammar it reads by and its options as decided', () => {
     expect(ALL_ON.options).toStrictEqual({
       grammar: ALL_ON_GRAMMAR,
       allowIntegralDecimals: false,
+      refuseOverflow: false,
     });
+    expect(REFUSING.options.refuseOverflow).toBe(true);
     expect(ALL_ON.options.grammar).toBe(ALL_ON_GRAMMAR);
     expect(INTEGRAL.options.allowIntegralDecimals).toBe(true);
     expect(
@@ -556,6 +580,9 @@ describe('numberParser', () => {
     );
     expect(() => numberParser({ grammar, allowIntegralDecimals: 1 as unknown as boolean })).toThrow(
       new TypeError('allowIntegralDecimals must be a boolean'),
+    );
+    expect(() => numberParser({ grammar, refuseOverflow: null as unknown as boolean })).toThrow(
+      new TypeError('refuseOverflow must be a boolean'),
     );
   });
 });
