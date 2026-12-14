@@ -6,15 +6,15 @@
  * separators, radix and sign each as they stand. The value is read from the form, so that equal
  * values read equal: `255` and `0xFF`, `.5` and `0.5`, `1_000` and `1000`.
  *
- * What is exact and what is not: an integer of any length is a `bigint`, a decimal of any length
- * is a {@link Decimal}, a rational is a pair of `bigint`s and a complex number a pair of
- * decimals, each exactly. A `number` is an IEEE 754 binary64, the nearest to the value, and only
- * the functions named `...ToNumber` and a parser's `parseNumber` answer one; a grammar's
- * `parseBinary32` answers the nearest binary32, held in a `number`; `bigintToSafeInteger` and a
- * parser's `parseSafeInteger` answer a `number` that is exact or refuse. A parser's bounds
- * and step judge the exact value a text writes, never the binary64 it rounds to.
+ * What is exact and what is not: an integer is a `bigint`, a decimal is a {@link Decimal}, a
+ * rational is a pair of `bigint`s and a complex number a pair of decimals, each exactly. A `number`
+ * is an IEEE 754 binary64, the nearest to the value, and only the functions named `...ToNumber` and
+ * a parser's `parseNumber` answer one; a grammar's `parseBinary32` answers the nearest binary32,
+ * held in a `number`; `bigintToSafeInteger` and a parser's `parseSafeInteger` answer a `number`
+ * that is exact or refuse. A parser's bounds and step judge the exact value a text writes, never
+ * the binary64 it rounds to.
  *
- * A text of more than 128 characters is refused unless the grammar is given another `maxLength`,
+ * A text of more than 128 UTF-8 bytes is refused unless the grammar is given another `maxLength`,
  * and an option that refuses a text is told apart from a text that is no number.
  *
  * This is the whole surface, an explicit list.

@@ -46,9 +46,9 @@ import {
  * ltr8-number's stated cases, each asked of every entry point of `src/` that answers its
  * format: a grammar's three reads of each form, of a hex float's value and of a binary32, and its
  * two scans; a parser's two reads of each target with `violation` beside them; the refusal
- * answered as data beside each raising read; the writer of a binary64; and the two judges of a
- * parser's options; and what makes a grammar, for options that make none. A case with no options is asked of the grammar of JSON and a parser of it
- * too, the reads the port has with no option given.
+ * answered as data beside each raising read; the writer of a binary64; the two judges of a
+ * parser's options; and what makes a grammar, for options that make none. A case with no options is
+ * asked of the grammar of JSON and a parser of it too, the reads the port has with no option given.
  */
 
 const HUB = 'ltr8-number';
@@ -116,7 +116,9 @@ const ROUNDS_BINARY32_TWICE = ((): boolean => {
 const BEFORE = 'x9.';
 
 function on(c: HubCase, option: string): boolean {
-  return c.options?.[option] === true;
+  const value = c.options?.[option] ?? false;
+  if (typeof value !== 'boolean') throw new TypeError(`the option ${option} is no boolean`);
+  return value;
 }
 
 function grammarOf(c: HubCase): NumberGrammar {

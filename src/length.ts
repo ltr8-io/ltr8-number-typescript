@@ -1,6 +1,8 @@
+import { isLongerThan, isShorterThan } from './utf8-length.js';
+
 /**
- * The lengths a grammar admits a text of, as they are settled: each is what
- * `String.prototype.length` answers, which of every text that is a number is its characters.
+ * The lengths a grammar admits a text of, as they are settled: each is a count of the text's UTF-8
+ * bytes, which of every text that is a number is its characters.
  */
 export interface Lengths {
   readonly minLength?: number;
@@ -63,15 +65,15 @@ export function settledLengths(options: {
 /** The option on a text's length that refuses one, in the order they are judged. */
 export type LengthConstraint = 'MIN_LENGTH' | 'MAX_LENGTH';
 
-/** The first length `text` is not of, or `undefined`. No character of it is looked at. */
+/** The first length `text` is not of, or `undefined`. */
 export function brokenLength(
   text: string,
   { minLength, maxLength }: Lengths,
 ): LengthConstraint | undefined {
-  if (minLength !== undefined && text.length < minLength) {
+  if (minLength !== undefined && isShorterThan(text, minLength)) {
     return 'MIN_LENGTH';
   }
-  return text.length > maxLength ? 'MAX_LENGTH' : undefined;
+  return isLongerThan(text, maxLength) ? 'MAX_LENGTH' : undefined;
 }
 
 /** The limit a constraint is of, or `undefined` where it is on a value. */
@@ -95,12 +97,12 @@ export function brokenLengthText(
   constraint: LengthConstraint,
   limit: number | undefined,
 ): string {
-  const stated = limit === undefined ? '' : `, ${String(limit)}`;
-  const length = `has a length of ${String(text.length)}`;
-  if (constraint === 'MIN_LENGTH') {
-    return `${length}, less than minLength${stated}`;
+  const [side, option] =
+    constraint === 'MIN_LENGTH' ? ['shorter', 'minLength'] : ['longer', 'maxLength'];
+  if (limit === undefined) {
+    return `is ${side} than ${option}`;
   }
-  return limit !== undefined && text.length <= limit
-    ? `is an integer of more digits than maxLength${stated}`
-    : `${length}, more than maxLength${stated}`;
+  return constraint === 'MAX_LENGTH' && !isLongerThan(text, limit)
+    ? `is an integer of more digits than ${option}, ${String(limit)}`
+    : `is ${side} than ${option}, ${String(limit)} UTF-8 bytes`;
 }

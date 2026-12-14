@@ -88,16 +88,23 @@ describe('a text past the limit', () => {
   it('says what it is past, and quotes no more of it than any refused text', () => {
     const parser = numberParser({ grammar: JSON_NUMBER_GRAMMAR, allowIntegralDecimals: true });
     expect(thrownBy(() => parser.parseBigInt('1'.repeat(1e6)))).toMatchObject({
-      message: `"${'1'.repeat(40)}..." has a length of 1000000, more than maxLength, 128`,
+      message: `"${'1'.repeat(40)}..." is longer than maxLength, 128 UTF-8 bytes`,
     });
     expect(thrownBy(() => parser.parseBigInt('1e128'))).toMatchObject({
       message: '"1e128" is an integer of more digits than maxLength, 128',
     });
     expect(thrownBy(() => JSON_NUMBER_GRAMMAR.parse('1'.repeat(129)))).toMatchObject({
-      message: `"${'1'.repeat(40)}..." has a length of 129, more than maxLength, 128`,
+      message: `"${'1'.repeat(40)}..." is longer than maxLength, 128 UTF-8 bytes`,
+    });
+    expect(thrownBy(() => JSON_NUMBER_GRAMMAR.parse('\u20ac'.repeat(43)))).toMatchObject({
+      message: `"${'\u20ac'.repeat(40)}..." is longer than maxLength, 128 UTF-8 bytes`,
+    });
+    const short = numberParser({ ...parser.options, grammar: numberGrammar({ maxLength: 5 }) });
+    expect(thrownBy(() => short.parseBigInt('100e9'))).toMatchObject({
+      message: '"100e9" is an integer of more digits than maxLength, 5',
     });
     expect(new NumberConstraintError('MAX_LENGTH', '1').message).toBe(
-      '"1" has a length of 1, more than maxLength',
+      '"1" is longer than maxLength',
     );
   });
 
@@ -117,9 +124,31 @@ describe('a text past the limit', () => {
     expect(looks).toEqual([0, 0]);
   });
 
-  it('is told by what String.prototype.length answers, whatever its characters', () => {
-    expect(JSON_NUMBER_GRAMMAR.refusal('\u{1F600}'.repeat(64))).toMatchObject({ index: 0 });
-    expect(JSON_NUMBER_GRAMMAR.refusal('\u{1F600}'.repeat(65))).toStrictEqual(TOO_LONG);
+  it('is told by its UTF-8 bytes, a lone surrogate counting three', () => {
+    for (const [character, bytes] of [
+      ['\u007f', 1],
+      ['\u0080', 2],
+      ['\u07ff', 2],
+      ['\u0800', 3],
+      ['\uffff', 3],
+      ['\u{10000}', 4],
+      ['\u{10ffff}', 4],
+      ['\ud800', 3],
+      ['\udfff', 3],
+      ['\udc00\ud800', 6],
+    ] as const) {
+      for (const before of ['', '\u20ac']) {
+        const text = `${before}${character}`;
+        const size = bytes + (before === '' ? 0 : 3);
+        const said = `${JSON.stringify(text)}, ${String(size)}`;
+        const refusal = (options: object): unknown => numberGrammar(options).refusal(text);
+        expect(refusal({ minLength: size, maxLength: size }), said).toMatchObject({ index: 0 });
+        expect(refusal({ minLength: size + 1 }), said).toEqual({ constraint: 'MIN_LENGTH' });
+        if (size > 1) {
+          expect(refusal({ maxLength: size - 1 }), said).toEqual(TOO_LONG);
+        }
+      }
+    }
   });
 
   it('is scanned, whatever the limit', () => {
@@ -183,29 +212,22 @@ describe('maxLength', () => {
 });
 
 describe('minLength', () => {
-  it('refuses a text by every read, before any character of it is read', () => {
+  it('refuses a text by every read, whether or not it is a number', () => {
     const grammar = numberGrammar({ minLength: 5 });
     const constraint = 'MIN_LENGTH';
-    const unit = vi.spyOn(String.prototype, 'charCodeAt');
     for (const [name, parse, tryParse, refusal] of readsOf(grammar)) {
       for (const text of ['1234', 'x', '']) {
         const answered = refusal(text);
         expect(answered, name).toStrictEqual({ constraint });
         expect(Object.isFrozen(answered), name).toBe(true);
         expect(tryParse(text), name).toBeUndefined();
-        expect(unit, name).not.toHaveBeenCalled();
         expect(
           thrownBy(() => parse(text)),
           name,
         ).toMatchObject({ name: 'NumberConstraintError', constraint });
-        unit.mockClear();
       }
       expect(refusal('xxxxx'), name).toStrictEqual({ reason: 'CHARACTER', index: 0 });
-      unit.mockClear();
     }
-    // Two characters of two units each, and three.
-    expect(grammar.refusal('\u{1F600}'.repeat(2))).toStrictEqual({ constraint });
-    expect(grammar.refusal('\u{1F600}'.repeat(3))).toMatchObject({ reason: 'CHARACTER' });
     expect(grammar.isValid('1234')).toBe(false);
     expect(grammar.isValid('12345')).toBe(true);
     expect(grammar.scan('1234,')).toBe(4);
@@ -220,11 +242,11 @@ describe('minLength', () => {
 
   it('is stated by the message', () => {
     const grammar = numberGrammar({ minLength: 5 });
-    const message = '"1" has a length of 1, less than minLength, 5';
+    const message = '"1" is shorter than minLength, 5 UTF-8 bytes';
     expect(thrownBy(() => grammar.parse('1'))).toMatchObject({ message });
     expect(thrownBy(() => numberParser({ grammar }).parseInt64('1'))).toMatchObject({ message });
     expect(new NumberConstraintError('MIN_LENGTH', '1').message).toBe(
-      '"1" has a length of 1, less than minLength',
+      '"1" is shorter than minLength',
     );
   });
 
@@ -309,7 +331,9 @@ describe('README.md', () => {
 
   it('states the limits the library holds, wherever it states one', () => {
     const most = JSON_NUMBER_GRAMMAR.options.maxLength;
-    const rows = [...readme.matchAll(/^\| .* \| +(\d+) +\| +([\d,]+) +\| characters.*\|$/gmu)];
+    const rows = [
+      ...readme.matchAll(/^\| .* \| +(\d+) +\| +([\d,]+) +\| UTF-8 bytes of the text.*\|$/gmu),
+    ];
     expect(rows.map((row) => row.slice(1))).toEqual([
       [String(most), '1,024'],
       [String(most), '1,024'],

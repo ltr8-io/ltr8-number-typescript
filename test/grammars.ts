@@ -1,11 +1,11 @@
 import { numberGrammar, type NumberGrammar } from '../src/index.js';
 
-/** JSON's grammar of the longest texts there may be, for a test of long texts and large exponents. */
+/** JSON's grammar of the longest texts there may be, for long texts and large exponents. */
 export const JSON_LONGEST: NumberGrammar = numberGrammar({ maxLength: 1024 });
 
 /**
  * The grammar with every switch on, which the library does not name: the tests' oracle reads it.
- * It reads the longest texts there may be, as {@link grammarOf}'s do: length.test.ts is the limit's.
+ * It reads the longest texts there may be, as {@link grammarOf}'s do: length.test.ts tests it.
  */
 export const ALL_ON: NumberGrammar = numberGrammar({
   allowPlusSign: true,
@@ -39,7 +39,7 @@ export function grammarOf(mask: number): NumberGrammar {
   });
 }
 
-/** The four entry points, each as "the form, or `undefined`", so that one loop compares them all. */
+/** The four entry points, each as "the form, or `undefined`", so that one loop compares all. */
 export const ENTRY_POINTS = {
   PARSE: (grammar: NumberGrammar, text: string): unknown => grammar.tryParse(text),
   HEX_FLOAT: (grammar: NumberGrammar, text: string): unknown => grammar.tryParseHexFloat(text),

@@ -199,11 +199,12 @@ Each is easy to break silently; the test that holds it is named.
 - **With every switch off the grammar is exactly RFC 8259's `number`**, of a text whose length the
   grammar admits (`json-grammar.test.ts`).
 - **A switch only adds texts, and never changes a form** (`switches.test.ts`).
-- **A text of a length the grammar does not admit is refused before any character is read**, by
-  every read but a scan, as a constraint and never as a syntax error. `minLength` and `maxLength`
-  are of `String.prototype.length`, and `maxLength` is 1 to 1,024, 128 by default. `parseBigInt`
-  holds `maxLength` on the digits of an integer it reads from a decimal too, before the integer is
-  made. `README.md` states the figures (`length.test.ts`).
+- **A text of a length the grammar does not admit is refused before any of it is read as a number**,
+  by every read but a scan, as a constraint and never as a syntax error. `minLength` and `maxLength`
+  count the text's UTF-8 bytes, so that every port refuses the same texts, and `maxLength` is 1 to
+  1,024, 128 by default. Only a text whose count of units does not tell is counted, and no further
+  than the limit. `parseBigInt` holds `maxLength` on the digits of an integer it reads from a
+  decimal too, before the integer is made. `README.md` states the figures (`length.test.ts`).
 - **Equal values read equal, and a form keeps what was written** (`grammar.test.ts`,
   `values.test.ts`).
 - **A bound and a step judge the exact value of the text**, never the binary64 it rounds to, so the
