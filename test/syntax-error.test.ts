@@ -90,47 +90,34 @@ describe('NumberSyntaxError', () => {
     expect(error.index).toBe(2);
   });
 
-  it('says each reason in a message that quotes the text', () => {
+  it('says each reason in a message that states the index and nothing of the text', () => {
     expect(refusal(() => ALL_ON.parse('1ex')).message).toBe(
-      '"1ex" has a character out of place at index 2',
+      'the text has a character out of place at index 2',
     );
     expect(refusal(() => ALL_ON.parse('1e')).message).toBe(
-      '"1e" ends at index 2 before its form is complete',
+      'the text ends at index 2 before its form is complete',
     );
     expect(refusal(() => PARSER.parseSafeInteger('1.5')).message).toBe(
-      '"1.5" is written as a decimal, at index 1, where an integer is read',
+      'the text is written as a decimal, at index 1, where an integer is read',
     );
     expect(refusal(() => PARSER.parseSafeInteger('.inf')).message).toBe(
-      '".inf" is a special value, which the target does not hold',
+      'the text is a special value, which the target does not hold',
     );
     const finite = numberParser({ grammar: ALL_ON, refuseOverflow: true });
     expect(refusal(() => finite.parseNumber('1e400')).message).toBe(
-      '"1e400" is outside the range the target holds',
+      'the text is outside the range the target holds',
     );
   });
 
-  it('quotes the text escaped and cut', () => {
-    expect(refusal(() => ALL_ON.parse('1\n')).message).toBe(
-      '"1\\u000A" has a character out of place at index 1',
-    );
-    expect(refusal(() => ALL_ON.parse('1"\\')).message).toBe(
-      '"1\\u0022\\u005C" has a character out of place at index 1',
-    );
-    expect(refusal(() => ALL_ON.parse('1\ud835\udfcf')).message).toBe(
-      '"1\u{1d7cf}" has a character out of place at index 1',
-    );
-    expect(refusal(() => ALL_ON.parse('\udc00')).message).toBe(
-      '"\\uDC00" has a character out of place at index 0',
-    );
-    const run = `${'1'.repeat(50)}x`;
-    expect(refusal(() => ALL_ON.parse(run)).message).toBe(
-      `"${'1'.repeat(40)}..." has a character out of place at index 50`,
-    );
-    expect(refusal(() => ALL_ON.parse('1'.repeat(40) + 'x')).message).toBe(
-      `"${'1'.repeat(40)}..." has a character out of place at index 40`,
-    );
-    expect(refusal(() => ALL_ON.parse('1'.repeat(39) + 'x')).message).toBe(
-      `"${'1'.repeat(39)}x" has a character out of place at index 39`,
+  it('says the same of every text refused for the same reason at the same index', () => {
+    const texts = ['1\n', '1"\\', '1\ud835\udfcf', '1\udc00', `1${'x'.repeat(120)}`];
+    for (const text of texts) {
+      expect(refusal(() => ALL_ON.parse(text)).message).toBe(
+        'the text has a character out of place at index 1',
+      );
+    }
+    expect(new NumberSyntaxError('CHARACTER', 7).message).toBe(
+      'the text has a character out of place at index 7',
     );
   });
 

@@ -142,6 +142,22 @@ that a parser's options refuse, is a `NumberConstraintError`, a `RangeError`, wi
 and no index. Each read has its refusal, which answers the same as frozen data and makes no error,
 and a `tryParse` throws nothing, whatever it is given.
 
+A refusal holds nothing of the input, and is safe to log whatever was read. Its message states the
+reason and the index, or the option and the limit of one on a length, and no character of the text
+and no value it writes: `the text has a character out of place at index 2`,
+`the value is less than min`. No field of an error or of a refusal returns the text, and no error
+has a cause. A caller that shows the text quotes it itself, with `@ltr8/unicode-units`' `quote`:
+
+```ts
+import { quote } from '@ltr8/unicode-units';
+
+const text = '1x';
+const refusal = json.numberRefusal(text); // { reason: 'CHARACTER', index: 1 }
+if (refusal !== undefined && 'reason' in refusal) {
+  console.log(`${quote(text)}: ${refusal.reason} at index ${String(refusal.index)}`);
+}
+```
+
 ### How long a text may be
 
 | What is read                                                                  | Default | At most | Counted in                                                                                                              |
@@ -165,15 +181,15 @@ is the text's code points, a lone surrogate counting one, the same in every lang
 number that is its characters. It bounds the work a text costs and not the value, which `max` does.
 
 An exponent makes a long number of a short text, which is why an exact integer and an exact decimal
-are held to the limit on their digits too. The message then says `is a number of more digits than
-maxLength, 128`. So `decimalText` writes a decimal read from `1e127` in 128 digits, and none read
-from an exponent in more. A read of a float rounds, and reads `1e200` and `1e-200`. A form keeps its
-exponent as it is written, and `numberFormToDecimal` and `complexFormToComplex` throw a `RangeError`
-for a decimal of more than 1,024 digits.
+are held to the limit on their digits too. The message then says `the text is a number of more
+digits than maxLength, 128`. So `decimalText` writes a decimal read from `1e127` in 128 digits, and
+none read from an exponent in more. A read of a float rounds, and reads `1e200` and `1e-200`. A form
+keeps its exponent as it is written, and `numberFormToDecimal` and `complexFormToComplex` throw a
+`RangeError` for a decimal of more than 1,024 digits.
 
 A text past the limit is refused before any of it is read as a number, so it may be one or not. It
-is refused for the constraint `MAX_LENGTH`: a `NumberConstraintError`, whose message says `is longer
-than maxLength, 128 code points`, and never the `NumberSyntaxError` of a malformed text. A
+is refused for the constraint `MAX_LENGTH`: a `NumberConstraintError`, whose message says `the text
+is longer than maxLength, 128 code points`, and never the `NumberSyntaxError` of a malformed text. A
 `tryParse` answers `undefined` for both, and a refusal tells them apart: `'constraint' in refusal`.
 A caller who reads a token as text where it is no number asks a scan, which holds no length, since
 it makes nothing and takes time in line with the text:
@@ -193,8 +209,8 @@ A bound or a `multipleOf` of a parser has at most 1,024 digits, and an exponent 
 ## Requirements
 
 - Node 24 or later, or a current browser. The library uses no Node built-in and no DOM API.
-- One dependency, `@ltr8/unicode-units`, of the same family, which counts a text in code points
-  and quotes a refused one. Nothing outside the family.
+- One dependency, `@ltr8/unicode-units`, of the same family, which counts a text in code points.
+  Nothing outside the family.
 - ESM and CommonJS builds, with type declarations for each.
 
 ## Building

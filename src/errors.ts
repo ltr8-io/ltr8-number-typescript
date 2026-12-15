@@ -1,4 +1,3 @@
-import { quote } from '@ltr8/unicode-units';
 import { brokenLengthText, type LengthConstraint } from './length.js';
 
 /**
@@ -80,10 +79,9 @@ export type NumberRefusal = NumberSyntaxRefusal | NumberConstraintRefusal;
  * Thrown by a `parse...` or a `scan` of a grammar, or a `parse...` of a parser, when the text is
  * not of the form read, or names a value the target of the read does not hold. {@link reason} and
  * {@link index} say what was wrong and where, and are the same in every port of this library. The
- * message is for reading and may change: it quotes the text by ltr8-unicode-units' quotation, as
- * every `ltr8-*` library does, its first 40 code points, escaping each control, separator and
- * invisible character, a lone surrogate, `"` and `\` by a frozen set, so that no text can break or
- * forge a line of a log, and holds nothing of the text beyond the quotation.
+ * message is for reading and may change. It states the reason and the index and holds nothing of
+ * the text, so that it is safe to log whatever was read: a caller that shows the text quotes it
+ * itself, as ltr8-unicode-units' `quote` does.
  */
 export class NumberSyntaxError extends SyntaxError {
   override readonly name = 'NumberSyntaxError';
@@ -100,8 +98,8 @@ export class NumberSyntaxError extends SyntaxError {
    */
   readonly index: number;
 
-  constructor(reason: NumberSyntaxReason, index: number, text: string) {
-    super(message(reason, index, text));
+  constructor(reason: NumberSyntaxReason, index: number) {
+    super(message(reason, index));
     this.reason = reason;
     this.index = index;
   }
@@ -111,8 +109,9 @@ export class NumberSyntaxError extends SyntaxError {
  * Thrown by a `parse...` of a grammar or of a parser when an option refuses the text for its
  * length, and by one of a parser when an option refuses the value: a different class from
  * {@link NumberSyntaxError}, so that a text that is no number and one the options decline are told
- * apart. {@link constraint} names the option. The message is for reading and may change, and quotes
- * the text as a {@link NumberSyntaxError}'s does.
+ * apart. {@link constraint} names the option. The message is for reading and may change. It states
+ * the option, and the limit of one on a length, and holds nothing of the text or of the value it
+ * writes, as a {@link NumberSyntaxError}'s does.
  */
 export class NumberConstraintError extends RangeError {
   override readonly name = 'NumberConstraintError';
@@ -120,43 +119,53 @@ export class NumberConstraintError extends RangeError {
   /** The option that refused the text or its value. */
   readonly constraint: NumberConstraint;
 
-  /** `limit` is the value of an option on a length, which the message states. */
-  constructor(constraint: NumberConstraint, text: string, limit?: number) {
-    super(`${quote(text)} ${broken(constraint, text, limit)}`);
+  /**
+   * `limit` is the value of an option on a length, which the message states. `counted` says what
+   * `MAX_LENGTH` counted: the text's code points, or the digits of the value written out.
+   */
+  constructor(
+    constraint: NumberConstraint,
+    limit?: number,
+    counted: 'CODE_POINTS' | 'DIGITS' = 'CODE_POINTS',
+  ) {
+    super(broken(constraint, limit, counted));
     this.constraint = constraint;
   }
 }
 
-function broken(constraint: NumberConstraint, text: string, limit: number | undefined): string {
+function broken(
+  constraint: NumberConstraint,
+  limit: number | undefined,
+  counted: 'CODE_POINTS' | 'DIGITS',
+): string {
   switch (constraint) {
     case 'MIN_LENGTH':
     case 'MAX_LENGTH':
-      return brokenLengthText(text, constraint, limit);
+      return brokenLengthText(constraint, limit, counted);
     case 'MIN':
-      return 'is less than min';
+      return 'the value is less than min';
     case 'EXCLUSIVE_MIN':
-      return 'is not greater than exclusiveMin';
+      return 'the value is not greater than exclusiveMin';
     case 'MAX':
-      return 'is greater than max';
+      return 'the value is greater than max';
     case 'EXCLUSIVE_MAX':
-      return 'is not less than exclusiveMax';
+      return 'the value is not less than exclusiveMax';
     case 'MULTIPLE_OF':
-      return 'is not a multiple of multipleOf';
+      return 'the value is not a multiple of multipleOf';
   }
 }
 
-function message(reason: NumberSyntaxReason, index: number, text: string): string {
-  const quoted = quote(text);
+function message(reason: NumberSyntaxReason, index: number): string {
   switch (reason) {
     case 'CHARACTER':
-      return `${quoted} has a character out of place at index ${String(index)}`;
+      return `the text has a character out of place at index ${String(index)}`;
     case 'END':
-      return `${quoted} ends at index ${String(index)} before its form is complete`;
+      return `the text ends at index ${String(index)} before its form is complete`;
     case 'DECIMAL':
-      return `${quoted} is written as a decimal, at index ${String(index)}, where an integer is read`;
+      return `the text is written as a decimal, at index ${String(index)}, where an integer is read`;
     case 'SPECIAL_VALUE':
-      return `${quoted} is a special value, which the target does not hold`;
+      return 'the text is a special value, which the target does not hold';
     case 'RANGE':
-      return `${quoted} is outside the range the target holds`;
+      return 'the text is outside the range the target holds';
   }
 }

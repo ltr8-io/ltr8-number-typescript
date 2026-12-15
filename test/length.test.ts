@@ -89,29 +89,32 @@ describe('a text past the limit', () => {
     }
   });
 
-  it('says what it is past, and quotes no more of it than any refused text', () => {
+  it('says what it is past, and nothing of the text', () => {
     const parser = numberParser({ grammar: JSON_NUMBER_GRAMMAR, allowIntegralDecimals: true });
     expect(thrownBy(() => parser.parseBigInt('1'.repeat(1e6)))).toMatchObject({
-      message: `"${'1'.repeat(40)}..." is longer than maxLength, 128 code points`,
+      message: 'the text is longer than maxLength, 128 code points',
     });
     expect(thrownBy(() => parser.parseBigInt('1e128'))).toMatchObject({
-      message: '"1e128" is a number of more digits than maxLength, 128',
+      message: 'the text is a number of more digits than maxLength, 128',
     });
     expect(thrownBy(() => parser.parseDecimal('1e-128'))).toMatchObject({
-      message: '"1e-128" is a number of more digits than maxLength, 128',
+      message: 'the text is a number of more digits than maxLength, 128',
     });
     expect(thrownBy(() => JSON_NUMBER_GRAMMAR.parse('1'.repeat(129)))).toMatchObject({
-      message: `"${'1'.repeat(40)}..." is longer than maxLength, 128 code points`,
+      message: 'the text is longer than maxLength, 128 code points',
     });
     expect(thrownBy(() => JSON_NUMBER_GRAMMAR.parse('\u20ac'.repeat(129)))).toMatchObject({
-      message: `"${'\u20ac'.repeat(40)}..." is longer than maxLength, 128 code points`,
+      message: 'the text is longer than maxLength, 128 code points',
     });
     const short = numberParser({ ...parser.options, grammar: numberGrammar({ maxLength: 5 }) });
     expect(thrownBy(() => short.parseBigInt('100e9'))).toMatchObject({
-      message: '"100e9" is a number of more digits than maxLength, 5',
+      message: 'the text is a number of more digits than maxLength, 5',
     });
-    expect(new NumberConstraintError('MAX_LENGTH', '1').message).toBe(
-      '"1" is longer than maxLength',
+    expect(new NumberConstraintError('MAX_LENGTH').message).toBe(
+      'the text is longer than maxLength',
+    );
+    expect(new NumberConstraintError('MAX_LENGTH', 5, 'DIGITS').message).toBe(
+      'the text is a number of more digits than maxLength, 5',
     );
   });
 
@@ -270,11 +273,11 @@ describe('minLength', () => {
 
   it('is stated by the message', () => {
     const grammar = numberGrammar({ minLength: 5 });
-    const message = '"1" is shorter than minLength, 5 code points';
+    const message = 'the text is shorter than minLength, 5 code points';
     expect(thrownBy(() => grammar.parse('1'))).toMatchObject({ message });
     expect(thrownBy(() => numberParser({ grammar }).parseInt64('1'))).toMatchObject({ message });
-    expect(new NumberConstraintError('MIN_LENGTH', '1').message).toBe(
-      '"1" is shorter than minLength',
+    expect(new NumberConstraintError('MIN_LENGTH').message).toBe(
+      'the text is shorter than minLength',
     );
   });
 

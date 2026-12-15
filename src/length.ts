@@ -94,20 +94,34 @@ export function limitOf(constraint: string, lengths: Lengths): number | undefine
 }
 
 /**
- * What a text refused for a length is, in words, after the text itself. `limit` is the option's
- * value. A text within `maxLength` that is refused for it names a number of more digits.
+ * What `MAX_LENGTH` counted: the text's code points, or the digits of the value it writes, written
+ * out with no exponent, where the text is within the limit and its value is not.
  */
-export function brokenLengthText(
+export type LengthCounted = 'CODE_POINTS' | 'DIGITS';
+
+/** What `text`, refused for `constraint`, was counted in: the digits where it is within `limit`. */
+export function countedOf(
   text: string,
+  constraint: string,
+  limit: number | undefined,
+): LengthCounted {
+  return constraint === 'MAX_LENGTH' && limit !== undefined && !isLongerThanCodePoints(text, limit)
+    ? 'DIGITS'
+    : 'CODE_POINTS';
+}
+
+/** What a text refused for a length is, in words. `limit` is the option's value. */
+export function brokenLengthText(
   constraint: LengthConstraint,
   limit: number | undefined,
+  counted: LengthCounted,
 ): string {
   const [side, option] =
     constraint === 'MIN_LENGTH' ? ['shorter', 'minLength'] : ['longer', 'maxLength'];
   if (limit === undefined) {
-    return `is ${side} than ${option}`;
+    return `the text is ${side} than ${option}`;
   }
-  return constraint === 'MAX_LENGTH' && !isLongerThanCodePoints(text, limit)
-    ? `is a number of more digits than ${option}, ${String(limit)}`
-    : `is ${side} than ${option}, ${String(limit)} code points`;
+  return constraint === 'MAX_LENGTH' && counted === 'DIGITS'
+    ? `the text is a number of more digits than ${option}, ${String(limit)}`
+    : `the text is ${side} than ${option}, ${String(limit)} code points`;
 }
