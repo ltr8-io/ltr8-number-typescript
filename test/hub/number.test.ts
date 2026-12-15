@@ -25,6 +25,7 @@ import {
   asksJudgement,
   type CaseRefusal,
   codePointIndex,
+  type Counts,
   describeHubSuite,
   describeThrown,
   type Format,
@@ -828,7 +829,8 @@ function exactOfHexFloat(text: string): Decimal | undefined {
 /**
  * `parser.violation`, asked of the value the case's read answers under no bound: none for a
  * text the case accepts, and the case's constraint for one it refuses for a constraint. That
- * value is read by a parser of the same switches, lengths and `allowIntegralDecimals`, with no
+ * value is read by a parser of the same switches, lengths, `allowIntegralDecimals` and
+ * `refuseOverflow`, which say how a text is read and name no constraint on the value, with no
  * bound.
  *
  * A float of a finite text is rounded from it, and the hub's README has every bound judge the
@@ -841,6 +843,7 @@ function judgeViolation(c: HubCase, parser: NumberParser, text: string): string[
   const unbounded = numberParser({
     grammar: grammarOf(withoutConstraints(c, format)),
     allowIntegralDecimals: parser.options.allowIntegralDecimals,
+    refuseOverflow: parser.options.refuseOverflow,
   });
   const hexadecimal = c.format === 'hex-float' || c.format === 'hex-float32';
   const form = unbounded.options.grammar.tryParse(text);
@@ -938,4 +941,10 @@ function judge(c: HubCase): string[] {
   }
 }
 
-describeHubSuite(HUB, FORMATS, judge);
+/** What the suite comes to at the pinned commit. It changes with the pin. */
+const COUNTS: Counts = { run: 7126, skipped: { octets: 725 } };
+
+/** The capabilities this port lacks, as the hub's `docs/differences.md` lists them. */
+const DECLARED = { octets: 'every read takes a string, and none takes octets' };
+
+describeHubSuite(HUB, FORMATS, judge, COUNTS, {}, DECLARED);

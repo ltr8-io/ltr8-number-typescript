@@ -796,18 +796,18 @@ export function judgeFile(file: SuiteFile, judge: Judge): readonly Failure[] {
 }
 
 /**
- * The file with the cases a declaration marks taken out, and each declaration that marked one
- * added to `met`.
+ * The file with the cases a declaration marks taken out, and how many each declaration marked added
+ * to `met`.
  */
 function asked(
   file: SuiteFile,
   declared: Declarations,
-  met: Set<string>,
+  met: Map<string, number>,
   own: OwnCapabilities,
 ): SuiteFile {
   const cases = file.cases.filter((c) => {
     const marks = capabilitiesOf(c, own).filter((mark) => mark in declared);
-    for (const mark of marks) met.add(mark);
+    for (const mark of marks) met.set(mark, (met.get(mark) ?? 0) + 1);
     return marks.length === 0;
   });
   return { ...file, cases };
@@ -825,18 +825,23 @@ export function runSuite(
   own: OwnCapabilities = {},
 ): Report {
   const suite = readSuite(directory, formats);
-  const met = new Set<string>();
+  const met = new Map<string, number>();
   const files = suite.files.map((file) => asked(file, declared, met, own));
-  const failures = files.flatMap((file) => judgeFile(file, judge));
+  // Counted where a case is judged, so that one lost before it is not counted as run.
+  let run = 0;
+  const counting: Judge = (c) => {
+    run++;
+    return judge(c);
+  };
+  const failures = files.flatMap((file) => judgeFile(file, counting));
   const count = (of: readonly SuiteFile[]): number =>
     of.reduce((sum, file) => sum + file.cases.length, 0);
-  const run = count(files);
   return {
     directory,
     files: suite.files.length,
     run,
     passed: run - failures.length,
-    skipped: count(suite.files) - run,
+    skipped: count(suite.files) - count(files),
     idle: Object.keys(declared).filter((capability) => !met.has(capability)),
     failures,
     faults: [...suite.faults, ...suite.files.flatMap((file) => file.faults)],
@@ -865,16 +870,26 @@ export function reportText(hub: string, report: Report): string {
 export type Differences = Readonly<Record<string, string>>;
 
 /**
+ * What a suite comes to at the commit pinned: the cases judged, and those that each capability the
+ * port declares it lacks takes from them, by its name.
+ */
+export interface Counts {
+  readonly run: number;
+  readonly skipped: Readonly<Record<string, number>>;
+}
+
+/**
  * The tests of a hub's suite: one for each file, every case of it judged by `judge`, and a last
- * one of the totals. A case marked by a capability in `declared` is skipped and counted; `own`
- * is each capability of the hub's own, as its README states what marks it. Where the hub is not
- * found the tests are skipped, saying where it was looked for, or fail where {@link REQUIRE} is
- * set.
+ * one of the totals, which are `counts`, so that a case lost on its way to the judge fails. A case
+ * marked by a capability in `declared` is skipped and counted; `own` is each capability of the
+ * hub's own, as its README states what marks it. Where the hub is not found the tests are skipped,
+ * saying where it was looked for, or fail where {@link REQUIRE} is set.
  */
 export function describeHubSuite(
   hub: string,
   formats: Readonly<Record<string, Format>>,
   judge: Judge,
+  counts: Counts,
   differences: Differences = {},
   declared: Declarations = {},
   own: OwnCapabilities = {},
@@ -901,13 +916,17 @@ export function describeHubSuite(
     let differing = 0;
     let judged = 0;
     const met = new Set<string>();
-    const lacked = new Set<string>();
+    const lacked = new Map<string, number>();
     let skipped = 0;
     for (const whole of suite.files) {
       const file = asked(whole, declared, lacked, own);
       skipped += whole.cases.length - file.cases.length;
       it(`${file.name}: ${String(file.cases.length)} cases`, () => {
-        const failures = new Map(judgeFile(file, judge).map((f) => [f.id, f.differences]));
+        const counting: Judge = (c) => {
+          run++;
+          return judge(c);
+        };
+        const failures = new Map(judgeFile(file, counting).map((f) => [f.id, f.differences]));
         const said = file.faults.map((f) => `fault of the suite: ${f.fault}`);
         for (const c of file.cases) {
           const found = failures.get(c.id);
@@ -925,7 +944,6 @@ export function describeHubSuite(
           }
         }
         judged++;
-        run += file.cases.length;
         failed += said.length - file.faults.length;
         expect(said.join('\n')).toBe('');
       });
@@ -942,7 +960,7 @@ export function describeHubSuite(
       // whole.
       expect(judged, report).toBe(suite.files.length);
       expect(faults.map((f) => `${f.file}: ${f.fault}`)).toEqual([]);
-      expect(run, report).toBeGreaterThan(0);
+      expect({ run, skipped: Object.fromEntries(lacked) }, report).toEqual(counts);
       expect(
         Object.keys(differences).filter((id) => !met.has(id)),
         'each listed difference names a case of the suite',

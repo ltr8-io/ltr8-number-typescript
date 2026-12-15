@@ -105,12 +105,13 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  * and not on the float it answers: `0.1` is admitted under a `max` of 0.1 and is a multiple of 0.1,
  * though the binary64 nearest it is above 0.1 and no multiple of it, and `0.10000000000000001`,
  * which rounds to the same binary64, is refused. A value admitted under an exclusive bound may so
- * round onto it: `1e-400` under an `exclusiveMin` of 0 reads as `0`. And a `max` past the greatest
- * float admits an infinity: `1e350` under a `max` of 1e400 reads as `Infinity`, so such a bound
- * does not take the place of `refuseOverflow`. `.nan` breaks every bound, `.inf` every upper bound
- * and `-.inf` every lower, and none is a multiple. A text the read cannot take is refused for that
- * first, with its reason: `1.5` read as an integer is `DECIMAL` whatever the bounds, and `1e999`
- * read with `refuseOverflow` is `RANGE`.
+ * round onto it: `1e-400` under an `exclusiveMin` of 0 reads as `0`. And a `max` at or past where
+ * an overflow begins admits an infinity: the point halfway from the greatest float to the next
+ * power of two, and for a binary32, rounded twice, up to 2^74 below it. `1e350` under a `max` of
+ * 1e400 reads as `Infinity`, so such a bound does not take the place of `refuseOverflow`. `.nan`
+ * breaks every bound, `.inf` every upper bound and `-.inf` every lower, and none is a multiple. A
+ * text the read cannot take is refused for that first, with its reason: `1.5` read as an integer
+ * is `DECIMAL` whatever the bounds, and `1e999` read with `refuseOverflow` is `RANGE`.
  *
  * No read multiplies out an exponent that makes a value longer than its limit, so `1e100000000`
  * costs what `1e1` does. Nor does one of a hexadecimal float, `0x1p100000000`, whose size is enough
