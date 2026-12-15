@@ -44,6 +44,8 @@ export interface NumberConstraintOptions {
  *   lower bound is one or the other; the lower bound greater than the upper; the two bounds one
  *   value that the exclusive one excludes; or no integer multiple of `multipleOf` within the
  *   bounds, where `other` is the lower bound.
+ *
+ * A minor version may add a reason; a caller that matches every reason keeps a default case.
  */
 export type NumberOptionRule = 'OUT_OF_RANGE' | 'CONFLICT';
 

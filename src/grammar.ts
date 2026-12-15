@@ -324,7 +324,11 @@ function refusedAt(index: number, text: string): NumberSyntaxRefusal {
   return Object.freeze({ reason: reasonAt(index, text), index });
 }
 
-/** A rule of the grammar: the end of what it reads from `at`, or the complement of an index. */
+/**
+ * A rule of the grammar: the end of what it reads from `at`, or the complement of an index.
+ *
+ * A minor version may add a reason; a caller that matches every reason keeps a default case.
+ */
 export type Rule = (text: string, at: number, switches: Switches) => number;
 
 /** Whether `text` is, in full and within the lengths, what `rule` reads. */
