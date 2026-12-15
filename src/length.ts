@@ -1,4 +1,4 @@
-import { isLongerThan, isShorterThan } from './utf8-length.js';
+import { isLongerThanUtf8Bytes, isShorterThanUtf8Bytes } from '@ltr8/unicode-units';
 
 /**
  * The lengths a grammar admits a text of, as they are settled: each is a count of the text's UTF-8
@@ -70,10 +70,10 @@ export function brokenLength(
   text: string,
   { minLength, maxLength }: Lengths,
 ): LengthConstraint | undefined {
-  if (minLength !== undefined && isShorterThan(text, minLength)) {
+  if (minLength !== undefined && isShorterThanUtf8Bytes(text, minLength)) {
     return 'MIN_LENGTH';
   }
-  return isLongerThan(text, maxLength) ? 'MAX_LENGTH' : undefined;
+  return isLongerThanUtf8Bytes(text, maxLength) ? 'MAX_LENGTH' : undefined;
 }
 
 /** The limit a constraint is of, or `undefined` where it is on a value. */
@@ -102,7 +102,7 @@ export function brokenLengthText(
   if (limit === undefined) {
     return `is ${side} than ${option}`;
   }
-  return constraint === 'MAX_LENGTH' && !isLongerThan(text, limit)
+  return constraint === 'MAX_LENGTH' && !isLongerThanUtf8Bytes(text, limit)
     ? `is a number of more digits than ${option}, ${String(limit)}`
     : `is ${side} than ${option}, ${String(limit)} UTF-8 bytes`;
 }

@@ -2,7 +2,11 @@
 
 A TypeScript library that reads a number's text in full and gives its exact value: RFC 8259's
 `number`, and the forms other standards define. Its runtime dependencies are of the ltr8 family
-alone, and it has none.
+alone. It has one, `@ltr8/unicode-units`, which counts a text in UTF-8 bytes and quotes a refused
+one, and `scripts/smoke.sh` checks that the archive installs nothing but itself and that. Until the
+units library is published, `package.json` takes it by commit,
+`github:ltr8-io/ltr8-unicode-units-typescript#<sha>`, which a release replaces with the published
+version.
 
 `README.md` is the account a consumer reads.
 
@@ -168,9 +172,9 @@ publisher fails its last step with E401.
 
 ## Conventions
 
-- A runtime dependency is another ltr8 library and nothing outside the family. There is none yet,
-  and `scripts/smoke.sh` checks that the archive installs nothing but itself; that check changes
-  with the first family dependency.
+- A runtime dependency is another ltr8 library and nothing outside the family. There is one,
+  `@ltr8/unicode-units`, and `scripts/smoke.sh` checks that the archive installs nothing but itself
+  and that.
 - Node 24 or later and current browsers: no Node built-in and no DOM API in `src/`, which
   `tsconfig.json`'s empty `types` enforces.
 - Functions over plain data.
@@ -202,8 +206,9 @@ Each is easy to break silently; the test that holds it is named.
 - **A text of a length the grammar does not admit is refused before any of it is read as a number**,
   by every read but a scan, as a constraint and never as a syntax error. `minLength` and `maxLength`
   count the text's UTF-8 bytes, so that every port refuses the same texts, and `maxLength` is 1 to
-  1,024, 128 by default. A text is counted no further than the answer needs (`utf8-length.test.ts`).
-  `README.md` states the figures (`length.test.ts`).
+  1,024, 128 by default. A text is counted by ltr8-unicode-units' bounds, no further than the answer
+  needs, so a long text costs what the limit does. `README.md` states the figures
+  (`length.test.ts`).
 - **A short text makes no long number**: `parseDecimal`, and `parseBigInt` of a decimal, hold
   `maxLength` on the digits of the value written out too, before it is made. A form, which does not
   say what limit it was read under, is held to 1,024 (`length.test.ts`).
@@ -232,9 +237,9 @@ Each is easy to break silently; the test that holds it is named.
   `scripts/fetch-references.sh` fetches the page beside the suite.
 - **A refusal as data is the one the error carries**, of the functions and of a parser alike
   (`refusal.test.ts`).
-- **What a message quotes of a refused text is safe to log**: at most 40 code points, with controls,
-  format characters, line separators and lone surrogates escaped (`quoting.test.ts`,
-  `syntax-error.test.ts`).
+- **What a message quotes of a refused text is ltr8-unicode-units' quotation**, safe to log: at
+  most 40 code points, escaped by its frozen set, and nothing of the text beyond it
+  (`quoting.test.ts`, `syntax-error.test.ts`).
 - **Every case of the hub's suite runs and passes, skipping none** (`test/hub/number.test.ts`). A
   failing case is a defect of the library or of the case, and either is an issue at the hub: neither
   the reader nor the case is bent to pass.

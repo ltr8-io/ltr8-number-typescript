@@ -9,7 +9,7 @@
     "email": "oobles@users.noreply.github.com",
     "url": "https://litterat.io/"
   },
-  "description": "Reads a number's text in full to its exact value: RFC 8259's number, and forms other standards define. Zero dependencies.",
+  "description": "Reads a number's text in full to its exact value: RFC 8259's number, and forms other standards define. Its one dependency is @ltr8/unicode-units.",
   "keywords": [
     "number",
     "rfc8259",
@@ -74,5 +74,8 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.68.0",
     "vitest": "4.1.11"
+  },
+  "dependencies": {
+    "@ltr8/unicode-units": "github:ltr8-io/ltr8-unicode-units-typescript#d877682f39698f1f8366bbff83b2db289197ed6a"
   }
 }

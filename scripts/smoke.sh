@@ -17,8 +17,14 @@ cd "$WORK"
 npm init --yes >/dev/null
 npm install --silent --no-audit --no-fund ./*.tgz
 
-echo "==> zero dependencies"
-test "$(ls node_modules | grep -cv '^\.')" = "1" || { echo "smoke: the archive installed more than itself" >&2; ls node_modules >&2; exit 1; }
+echo "==> the family alone"
+# The archive installs itself and @ltr8/unicode-units, its one dependency, and nothing else.
+test "$(ls node_modules | grep -v '^\.' | tr '\n' ' ')" = "@ltr8 " &&
+  test "$(ls node_modules/@ltr8 | tr '\n' ' ')" = "number unicode-units " || {
+  echo "smoke: the archive installed more than itself and @ltr8/unicode-units" >&2
+  ls -R node_modules | head -20 >&2
+  exit 1
+}
 
 cat > check.mjs <<'EOF'
 import * as esm from '@ltr8/number';
