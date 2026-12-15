@@ -1,17 +1,17 @@
+import { quote } from '@ltr8/unicode-units';
 import { describe, expect, it } from 'vitest';
+import { NumberConstraintError } from '../src/index.js';
 import { ALL_ON } from './grammars.js';
-import { quote, QUOTE_BOUND } from '../src/quoting.js';
 
 /**
- * One character of each escaped category -- Cc (U+0007, U+0085), Cf (U+200B, U+E0001), Zl, Zp
- * and Cs (a lone high and a lone low surrogate) -- then the Hangul fillers, which are Lo, and
- * U+00E9.
+ * A refusal quotes the text by ltr8-unicode-units' quotation, the family's one rule: its first 40
+ * code points, each control, separator, lone surrogate and invisible character escaped by a frozen
+ * set, the Hangul fillers among them, and `"` and `\`.
  */
-const MIXED = '\u0007\u0085\u200b\u{E0001}\u2028\u2029\uD800\u115f\u3164\uffa0\uDC00é';
+const MIXED = '\u0007\u0085\u200B\u{E0001}\u2028\u2029\uD800\u115F\u3164\uFFA0\uDC00é';
 
-const QUOTED = '"\\u0007\\u0085\\u200B\\u{E0001}\\u2028\\u2029\\uD800\u115f\u3164\uffa0\\uDC00é"';
-
-const ESCAPED_CATEGORY = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u;
+const QUOTED =
+  '"\\u0007\\u0085\\u200B\\u{E0001}\\u2028\\u2029\\uD800\\u115F\\u3164\\uFFA0\\uDC00é"';
 
 function messageOf(text: string): string {
   try {
@@ -23,26 +23,28 @@ function messageOf(text: string): string {
 }
 
 describe('a refused text quoted', () => {
-  it('escapes each control, format, separator and surrogate, and writes all else as it is', () => {
+  it('is quoted by the units library, every invisible character escaped', () => {
     expect(quote(MIXED)).toBe(QUOTED);
-    expect(messageOf(MIXED)).toContain(QUOTED);
-    expect(messageOf(MIXED)).not.toMatch(ESCAPED_CATEGORY);
+    expect(messageOf(MIXED)).toBe(`${QUOTED} has a character out of place at index 0`);
   });
 
-  it('is bounded, so that a megabyte refused is no megabyte message', () => {
-    const message = messageOf(`\u0007${'a'.repeat(1 << 20)}`);
-    expect(message).toContain(`"\\u0007${'a'.repeat(QUOTE_BOUND - 1)}..."`);
-    expect(message.length).toBeLessThan(400);
+  it('holds nothing of the text beyond the quotation', () => {
+    const text = `\u0007${'a'.repeat(1 << 20)}`;
+    const message = messageOf(text);
+    expect(message.startsWith(`${quote(text)} `)).toBe(true);
+    expect(message).toContain(`"\\u0007${'a'.repeat(39)}..."`);
+    expect(message.length).toBeLessThan(200);
   });
 
-  it('counts the bound in code points and cuts no pair', () => {
-    expect(quote('a'.repeat(40))).toBe(`"${'a'.repeat(40)}"`);
-    expect(quote(`${'a'.repeat(39)}\u{1F600}b`)).toBe(`"${'a'.repeat(39)}\u{1F600}..."`);
-    expect(quote('"\\\'')).toBe('"\\u0022\\u005C\'"');
+  it('quotes every refused text alike, a pair whole and its halves escaped', () => {
+    for (const text of ['x', '"\\\'', `${'a'.repeat(39)}\u{1F600}b`, 'x\uD800', '\u{1F600}']) {
+      expect(messageOf(text).startsWith(`${quote(text)} `), text).toBe(true);
+    }
   });
 
-  it('quotes a range of the text, and an octet as the character of its value', () => {
-    expect(quote('xa\u0000by', 1, 4)).toBe('"a\\u0000b"');
-    expect(quote(Uint8Array.of(0x61, 0x85, 0xe9, 0xff))).toBe('"a\\u0085éÿ"');
+  it('is the quotation an option refusing the text states too', () => {
+    const text = `\u3164${'1'.repeat(200)}`;
+    const message = new NumberConstraintError('MAX_LENGTH', text, 128).message;
+    expect(message).toBe(`${quote(text)} is longer than maxLength, 128 code points`);
   });
 });

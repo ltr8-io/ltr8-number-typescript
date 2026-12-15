@@ -1,5 +1,5 @@
+import { quote } from '@ltr8/unicode-units';
 import { brokenLengthText, type LengthConstraint } from './length.js';
-import { quote } from './quoting.js';
 
 /**
  * What was wrong with a text refused as a number, the first two of its form and the other three
@@ -80,9 +80,10 @@ export type NumberRefusal = NumberSyntaxRefusal | NumberConstraintRefusal;
  * Thrown by a `parse...` or a `scan` of a grammar, or a `parse...` of a parser, when the text is
  * not of the form read, or names a value the target of the read does not hold. {@link reason} and
  * {@link index} say what was wrong and where, and are the same in every port of this library. The
- * message is for reading and may change: it quotes the text as every `ltr8-*` library does, its
- * first 40 code points, escaping each control, format and separator character, a lone surrogate,
- * `"` and `\`, so that no text can break or forge a line of a log.
+ * message is for reading and may change: it quotes the text by ltr8-unicode-units' quotation, as
+ * every `ltr8-*` library does, its first 40 code points, escaping each control, separator and
+ * invisible character, a lone surrogate, `"` and `\` by a frozen set, so that no text can break or
+ * forge a line of a log, and holds nothing of the text beyond the quotation.
  */
 export class NumberSyntaxError extends SyntaxError {
   override readonly name = 'NumberSyntaxError';
