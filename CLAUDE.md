@@ -2,8 +2,8 @@
 
 A TypeScript library that reads a number's text in full and gives its exact value: RFC 8259's
 `number`, and the forms other standards define. Its runtime dependencies are of the ltr8 family
-alone. It has one, `@ltr8/unicode-units`, which counts a text in code points and quotes a refused
-one, and `scripts/smoke.sh` checks that the archive installs nothing but itself and that.
+alone. It has one, `@ltr8/unicode-units`, which counts a text in code points, and
+`scripts/smoke.sh` checks that the archive installs nothing but itself and that.
 
 `README.md` is the account a consumer reads.
 
@@ -234,9 +234,11 @@ Each is easy to break silently; the test that holds it is named.
   `scripts/fetch-references.sh` fetches the page beside the suite.
 - **A refusal as data is the one the error carries**, of the functions and of a parser alike
   (`refusal.test.ts`).
-- **What a message quotes of a refused text is ltr8-unicode-units' quotation**, safe to log: at
-  most 40 code points, escaped by its frozen set, and nothing of the text beyond it
-  (`quoting.test.ts`, `syntax-error.test.ts`).
+- **A refusal holds nothing of the input**, safe to log: a message states the reason and the
+  index, or the option and the limit of one on a length, and no character of the text and no value
+  it writes; no field of an error or of a refusal returns the text, and no error has a cause. A
+  caller that shows the text quotes it with ltr8-unicode-units' `quote` (`no-input.test.ts`,
+  `syntax-error.test.ts`).
 - **Every case of the hub's suite runs and passes, skipping none** (`test/hub/number.test.ts`). A
   failing case is a defect of the library or of the case, and either is an issue at the hub: neither
   the reader nor the case is bent to pass.

@@ -361,13 +361,13 @@ describe('NumberConstraintError', () => {
     const error = thrown as NumberConstraintError;
     expect(error.name).toBe('NumberConstraintError');
     expect(error.constraint).toBe('MIN');
-    expect(error.message).toBe('"-1.5" is less than min');
+    expect(error.message).toBe('the value is less than min');
     // A value refused is refused whole: the error names no place in the text.
     expect('index' in error).toBe(false);
     expect('reason' in error).toBe(false);
   });
 
-  it('words each constraint, and quotes the text as a refusal of it does', () => {
+  it('words each constraint, and says nothing of the text or its value', () => {
     const message = (options: NumberConstraintOptions, text: string): string => {
       try {
         all(options).parseDecimal(text);
@@ -376,13 +376,13 @@ describe('NumberConstraintError', () => {
       }
       return 'admitted';
     };
-    expect(message({ exclusiveMin: d('0') }, '0')).toBe('"0" is not greater than exclusiveMin');
-    expect(message({ max: d('1') }, '2')).toBe('"2" is greater than max');
-    expect(message({ exclusiveMax: d('1') }, '1')).toBe('"1" is not less than exclusiveMax');
-    expect(message({ multipleOf: d('2') }, '3')).toBe('"3" is not a multiple of multipleOf');
-    expect(message({ max: d('1') }, `1${'0'.repeat(60)}`)).toBe(
-      `"1${'0'.repeat(39)}..." is greater than max`,
+    expect(message({ exclusiveMin: d('0') }, '0')).toBe(
+      'the value is not greater than exclusiveMin',
     );
+    expect(message({ max: d('1') }, '2')).toBe('the value is greater than max');
+    expect(message({ exclusiveMax: d('1') }, '1')).toBe('the value is not less than exclusiveMax');
+    expect(message({ multipleOf: d('2') }, '3')).toBe('the value is not a multiple of multipleOf');
+    expect(message({ max: d('1') }, `1${'0'.repeat(60)}`)).toBe('the value is greater than max');
   });
 });
 

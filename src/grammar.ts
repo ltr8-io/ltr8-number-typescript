@@ -276,7 +276,7 @@ export function numberGrammar(options: NumberGrammarOptions = {}): NumberGrammar
     scan: (text: string, from = 0): number => {
       const end = scanned(text, from);
       if (end < 0) {
-        throw new NumberSyntaxError(reasonAt(~end, text), ~end, text);
+        throw new NumberSyntaxError(reasonAt(~end, text), ~end);
       }
       return end;
     },
@@ -358,11 +358,11 @@ function entryPoints<F>(
       }
       const constraint = brokenLength(text, settings);
       if (constraint !== undefined) {
-        throw new NumberConstraintError(constraint, text, limitOf(constraint, settings));
+        throw new NumberConstraintError(constraint, limitOf(constraint, settings));
       }
       const index = refusal(rule(text, 0, settings), text);
       if (index !== MATCH) {
-        throw new NumberSyntaxError(reasonAt(index, text), index, text);
+        throw new NumberSyntaxError(reasonAt(index, text), index);
       }
       return form(text, settings);
     },

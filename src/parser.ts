@@ -21,7 +21,7 @@ import {
 import { exactOf, writtenOf } from './exact.js';
 import type { FloatForm, NumberForm } from './forms.js';
 import { settingsOf, type NumberGrammar, type Rule, type Settings } from './grammar.js';
-import { brokenLength, limitOf, LONGEST } from './length.js';
+import { brokenLength, countedOf, limitOf, LONGEST, type Lengths } from './length.js';
 import { decimalFromNumber } from './narrowing.js';
 import { hexFloat, MATCH, number, numberForm, refusal } from './scanner.js';
 import {
@@ -477,6 +477,16 @@ function violationOf(
   throw new TypeError('value must be a number, a bigint or a decimal');
 }
 
+/** The error of `text` refused for `constraint`, a length's stating its limit and what it counted. */
+function constraintError(
+  text: string,
+  constraint: NumberConstraint,
+  lengths: Lengths,
+): NumberConstraintError {
+  const limit = limitOf(constraint, lengths);
+  return new NumberConstraintError(constraint, limit, countedOf(text, constraint, limit));
+}
+
 /** The three entry points of one read. */
 function entryPoints<T>(
   read: (text: string, by: Reading) => T | Refused,
@@ -494,12 +504,8 @@ function entryPoints<T>(
       const value = read(text, by);
       if (isRefused(value)) {
         throw 'constraint' in value
-          ? new NumberConstraintError(
-              value.constraint,
-              text,
-              limitOf(value.constraint, by.settings),
-            )
-          : new NumberSyntaxError(value.reason, value.index, text);
+          ? constraintError(text, value.constraint, by.settings)
+          : new NumberSyntaxError(value.reason, value.index);
       }
       return value;
     },
