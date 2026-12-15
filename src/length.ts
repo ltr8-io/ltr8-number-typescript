@@ -62,7 +62,12 @@ export function settledLengths(options: {
   return { minLength, maxLength };
 }
 
-/** The option on a text's length that refuses one, in the order they are judged. */
+/**
+ * The option on a text's length that refuses one, in the order they are judged.
+ *
+ * A minor version may add a constraint;
+ * a caller that matches every constraint keeps a default case.
+ */
 export type LengthConstraint = 'MIN_LENGTH' | 'MAX_LENGTH';
 
 /** The first length `text` is not of, or `undefined`. */

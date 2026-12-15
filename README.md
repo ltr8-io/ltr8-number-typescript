@@ -134,6 +134,9 @@ units, as `String.prototype.at` takes it:
 | `SPECIAL_VALUE` | `.nan` or an infinity read to a target that has none                                   |
 | `RANGE`         | an integer the target does not hold, or, with `refuseOverflow`, a float that overflows |
 
+A minor version may add a reason; a caller that matches every reason keeps a default case.
+A minor version may add a constraint; a caller that matches every constraint keeps a default case.
+
 A grammar refuses with the first two only. A text of a length the grammar does not admit, or a value
 that a parser's options refuse, is a `NumberConstraintError`, a `RangeError`, with the `constraint`
 and no index. Each read has its refusal, which answers the same as frozen data and makes no error,

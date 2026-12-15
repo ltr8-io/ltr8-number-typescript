@@ -20,6 +20,8 @@ import { quote } from './quoting.js';
  *   finite number that rounds to an infinity. The index is 0, the first character of the number.
  *
  * A grammar refuses with the first two only; the other three are a parser's.
+ *
+ * A minor version may add a reason; a caller that matches every reason keeps a default case.
  */
 export type NumberSyntaxReason = 'CHARACTER' | 'END' | 'DECIMAL' | 'SPECIAL_VALUE' | 'RANGE';
 
@@ -36,6 +38,9 @@ export type NumberSyntaxReason = 'CHARACTER' | 'END' | 'DECIMAL' | 'SPECIAL_VALU
  * - `MAX`: the value is greater than `max`.
  * - `EXCLUSIVE_MAX`: the value is not less than `exclusiveMax`.
  * - `MULTIPLE_OF`: the value is not an integer multiple of `multipleOf`.
+ *
+ * A minor version may add a constraint;
+ * a caller that matches every constraint keeps a default case.
  */
 export type NumberConstraint =
   LengthConstraint | 'MIN' | 'EXCLUSIVE_MIN' | 'MAX' | 'EXCLUSIVE_MAX' | 'MULTIPLE_OF';
