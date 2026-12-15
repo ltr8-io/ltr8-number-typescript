@@ -34,9 +34,8 @@ import {
  * - `allowSpecialValues`: `.nan`, `.inf` and `.infinity` are numbers, an infinity with a sign
  *   or without one.
  *
- * The lengths are of the text, in UTF-8 bytes: its sign, point, separators, prefix and letters
- * among it, each one byte. A lone surrogate, which has no UTF-8, counts three. Every read but a
- * scan holds them.
+ * The lengths are of the text, in code points: its sign, point, separators, prefix and letters
+ * among it, each one. A lone surrogate counts one. Every read but a scan holds them.
  *
  * - `minLength`: the least length admitted, an integer of 0 to 1,024.
  * - `maxLength`: the greatest, an integer of 1 to 1,024, and 128 where it is not given, so that a
@@ -382,7 +381,7 @@ function entryPoints<F>(
 /**
  * The grammar with every switch off, whose `number` is exactly that of JSON, RFC 8259 section 6: an
  * optional minus, an integer part with no leading zero, an optional fraction of at least one digit,
- * and an optional exponent of at least one digit. Its texts are of at most 128 bytes, the default,
- * which RFC 8259 does not say; `numberGrammar({ maxLength })` makes one of another limit.
+ * and an optional exponent of at least one digit. Its texts are of at most 128 code points, the
+ * default, which RFC 8259 does not say; `numberGrammar({ maxLength })` makes one of another limit.
  */
 export const JSON_NUMBER_GRAMMAR: NumberGrammar = numberGrammar();

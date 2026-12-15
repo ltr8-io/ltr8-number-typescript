@@ -45,6 +45,6 @@ describe('a refused text quoted', () => {
   it('is the quotation an option refusing the text states too', () => {
     const text = `\u3164${'1'.repeat(200)}`;
     const message = new NumberConstraintError('MAX_LENGTH', text, 128).message;
-    expect(message).toBe(`${quote(text)} is longer than maxLength, 128 UTF-8 bytes`);
+    expect(message).toBe(`${quote(text)} is longer than maxLength, 128 code points`);
   });
 });

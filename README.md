@@ -143,9 +143,9 @@ and a `tryParse` throws nothing, whatever it is given.
 
 | What is read                                                                  | Default | At most | Counted in                                                                                                              |
 | ----------------------------------------------------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
-| A number, rational, complex number or hexadecimal float                       | 128     | 1,024   | UTF-8 bytes of the text, every sign, point, separator and letter among them                                             |
-| An integer read from a decimal, by `parseBigInt` with `allowIntegralDecimals` | 128     | 1,024   | UTF-8 bytes of the text, and then digits of the integer, those an exponent adds among them: `1e128` has 129             |
-| A decimal, by `parseDecimal`                                                  | 128     | 1,024   | UTF-8 bytes of the text, and then digits of the decimal written out with no exponent: `1e128` has 129, and `1e-128` too |
+| A number, rational, complex number or hexadecimal float                       | 128     | 1,024   | Code points of the text, every sign, point, separator and letter among them                                             |
+| An integer read from a decimal, by `parseBigInt` with `allowIntegralDecimals` | 128     | 1,024   | Code points of the text, and then digits of the integer, those an exponent adds among them: `1e128` has 129             |
+| A decimal, by `parseDecimal`                                                  | 128     | 1,024   | Code points of the text, and then digits of the decimal written out with no exponent: `1e128` has 129, and `1e-128` too |
 
 Both limits are this library's and no standard's. Every integer of 256 bits fits the default, in
 decimal or hexadecimal, with a separator every three digits, and a grammar takes a longer one, up to
@@ -158,8 +158,8 @@ JSON_NUMBER_GRAMMAR.refusal('9'.repeat(617)); // { constraint: 'MAX_LENGTH' }
 ```
 
 A longer number is for a reader of its own, and `maxLength` takes no word for no limit. The length
-is the text's UTF-8 bytes, the same in every language, and for every number that is its characters.
-It bounds the work a text costs and not the value, which `max` does.
+is the text's code points, a lone surrogate counting one, the same in every language, and for every
+number that is its characters. It bounds the work a text costs and not the value, which `max` does.
 
 An exponent makes a long number of a short text, which is why an exact integer and an exact decimal
 are held to the limit on their digits too. The message then says `is a number of more digits than
@@ -170,7 +170,7 @@ for a decimal of more than 1,024 digits.
 
 A text past the limit is refused before any of it is read as a number, so it may be one or not. It
 is refused for the constraint `MAX_LENGTH`: a `NumberConstraintError`, whose message says `is longer
-than maxLength, 128 UTF-8 bytes`, and never the `NumberSyntaxError` of a malformed text. A
+than maxLength, 128 code points`, and never the `NumberSyntaxError` of a malformed text. A
 `tryParse` answers `undefined` for both, and a refusal tells them apart: `'constraint' in refusal`.
 A caller who reads a token as text where it is no number asks a scan, which holds no length, since
 it makes nothing and takes time in line with the text:
@@ -190,7 +190,7 @@ A bound or a `multipleOf` of a parser has at most 1,024 digits, and an exponent 
 ## Requirements
 
 - Node 24 or later, or a current browser. The library uses no Node built-in and no DOM API.
-- One dependency, `@ltr8/unicode-units`, of the same family, which counts a text in UTF-8 bytes
+- One dependency, `@ltr8/unicode-units`, of the same family, which counts a text in code points
   and quotes a refused one. Nothing outside the family.
 - ESM and CommonJS builds, with type declarations for each.
 

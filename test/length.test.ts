@@ -92,7 +92,7 @@ describe('a text past the limit', () => {
   it('says what it is past, and quotes no more of it than any refused text', () => {
     const parser = numberParser({ grammar: JSON_NUMBER_GRAMMAR, allowIntegralDecimals: true });
     expect(thrownBy(() => parser.parseBigInt('1'.repeat(1e6)))).toMatchObject({
-      message: `"${'1'.repeat(40)}..." is longer than maxLength, 128 UTF-8 bytes`,
+      message: `"${'1'.repeat(40)}..." is longer than maxLength, 128 code points`,
     });
     expect(thrownBy(() => parser.parseBigInt('1e128'))).toMatchObject({
       message: '"1e128" is a number of more digits than maxLength, 128',
@@ -101,10 +101,10 @@ describe('a text past the limit', () => {
       message: '"1e-128" is a number of more digits than maxLength, 128',
     });
     expect(thrownBy(() => JSON_NUMBER_GRAMMAR.parse('1'.repeat(129)))).toMatchObject({
-      message: `"${'1'.repeat(40)}..." is longer than maxLength, 128 UTF-8 bytes`,
+      message: `"${'1'.repeat(40)}..." is longer than maxLength, 128 code points`,
     });
-    expect(thrownBy(() => JSON_NUMBER_GRAMMAR.parse('\u20ac'.repeat(43)))).toMatchObject({
-      message: `"${'\u20ac'.repeat(40)}..." is longer than maxLength, 128 UTF-8 bytes`,
+    expect(thrownBy(() => JSON_NUMBER_GRAMMAR.parse('\u20ac'.repeat(129)))).toMatchObject({
+      message: `"${'\u20ac'.repeat(40)}..." is longer than maxLength, 128 code points`,
     });
     const short = numberParser({ ...parser.options, grammar: numberGrammar({ maxLength: 5 }) });
     expect(thrownBy(() => short.parseBigInt('100e9'))).toMatchObject({
@@ -131,22 +131,22 @@ describe('a text past the limit', () => {
     expect(looks).toEqual([0, 0]);
   });
 
-  it('is told by its UTF-8 bytes, a lone surrogate counting three', () => {
-    for (const [character, bytes] of [
+  it('is told by its code points, a character or a lone surrogate counting one', () => {
+    for (const [character, points] of [
       ['\u007f', 1],
-      ['\u0080', 2],
-      ['\u07ff', 2],
-      ['\u0800', 3],
-      ['\uffff', 3],
-      ['\u{10000}', 4],
-      ['\u{10ffff}', 4],
-      ['\ud800', 3],
-      ['\udfff', 3],
-      ['\udc00\ud800', 6],
+      ['\u0080', 1],
+      ['\u07ff', 1],
+      ['\u0800', 1],
+      ['\uffff', 1],
+      ['\u{10000}', 1],
+      ['\u{10ffff}', 1],
+      ['\ud800', 1],
+      ['\udfff', 1],
+      ['\udc00\ud800', 2],
     ] as const) {
       for (const before of ['', '\u20ac']) {
         const text = `${before}${character}`;
-        const size = bytes + (before === '' ? 0 : 3);
+        const size = points + (before === '' ? 0 : 1);
         const said = `${JSON.stringify(text)}, ${String(size)}`;
         const refusal = (options: object): unknown => numberGrammar(options).refusal(text);
         expect(refusal({ minLength: size, maxLength: size }), said).toMatchObject({ index: 0 });
@@ -156,6 +156,27 @@ describe('a text past the limit', () => {
         }
       }
     }
+  });
+
+  it('admits a text past the limit in UTF-8 bytes and within it in code points', () => {
+    for (const character of ['\u20ac', '\u{1f600}', '\ud800']) {
+      const within = character.repeat(128);
+      const past = character.repeat(129);
+      expect(JSON_NUMBER_GRAMMAR.refusal(within), character).toEqual({
+        reason: 'CHARACTER',
+        index: 0,
+      });
+      expect(JSON_NUMBER_GRAMMAR.refusal(past), character).toStrictEqual(TOO_LONG);
+      expect(numberGrammar({ minLength: 128 }).refusal(within), character).toMatchObject({
+        reason: 'CHARACTER',
+      });
+      expect(numberGrammar({ minLength: 129, maxLength: 129 }).refusal(within)).toEqual({
+        constraint: 'MIN_LENGTH',
+      });
+    }
+    const parser = numberParser({ grammar: numberGrammar({ maxLength: 3 }) });
+    expect(parser.bigIntRefusal('12\u{1f600}')).toEqual({ reason: 'CHARACTER', index: 2 });
+    expect(parser.bigIntRefusal('123\u{1f600}')).toStrictEqual(TOO_LONG);
   });
 
   it('is scanned, whatever the limit', () => {
@@ -249,7 +270,7 @@ describe('minLength', () => {
 
   it('is stated by the message', () => {
     const grammar = numberGrammar({ minLength: 5 });
-    const message = '"1" is shorter than minLength, 5 UTF-8 bytes';
+    const message = '"1" is shorter than minLength, 5 code points';
     expect(thrownBy(() => grammar.parse('1'))).toMatchObject({ message });
     expect(thrownBy(() => numberParser({ grammar }).parseInt64('1'))).toMatchObject({ message });
     expect(new NumberConstraintError('MIN_LENGTH', '1').message).toBe(
@@ -454,7 +475,7 @@ describe('README.md', () => {
   it('states the limits the library holds, wherever it states one', () => {
     const most = JSON_NUMBER_GRAMMAR.options.maxLength;
     const rows = [
-      ...readme.matchAll(/^\| .* \| +(\d+) +\| +([\d,]+) +\| UTF-8 bytes of the text.*\|$/gmu),
+      ...readme.matchAll(/^\| .* \| +(\d+) +\| +([\d,]+) +\| Code points of the text.*\|$/gmu),
     ];
     expect(rows.map((row) => row.slice(1))).toEqual([
       [String(most), '1,024'],

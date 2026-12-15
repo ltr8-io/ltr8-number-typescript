@@ -14,7 +14,7 @@
  * `parseSafeInteger` answer a `number` that is exact or refuse. A parser's bounds and step judge the
  * exact value a text writes, never the float it rounds to.
  *
- * A text of more than 128 UTF-8 bytes is refused unless the grammar is given another `maxLength`,
+ * A text of more than 128 code points is refused unless the grammar is given another `maxLength`,
  * and an option that refuses a text is told apart from a text that is no number.
  *
  * This is the whole surface, an explicit list.

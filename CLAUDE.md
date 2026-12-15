@@ -2,7 +2,7 @@
 
 A TypeScript library that reads a number's text in full and gives its exact value: RFC 8259's
 `number`, and the forms other standards define. Its runtime dependencies are of the ltr8 family
-alone. It has one, `@ltr8/unicode-units`, which counts a text in UTF-8 bytes and quotes a refused
+alone. It has one, `@ltr8/unicode-units`, which counts a text in code points and quotes a refused
 one, and `scripts/smoke.sh` checks that the archive installs nothing but itself and that. Until the
 units library is published, `package.json` takes it by commit,
 `github:ltr8-io/ltr8-unicode-units-typescript#<sha>`, which a release replaces with the published
@@ -205,10 +205,10 @@ Each is easy to break silently; the test that holds it is named.
 - **A switch only adds texts, and never changes a form** (`switches.test.ts`).
 - **A text of a length the grammar does not admit is refused before any of it is read as a number**,
   by every read but a scan, as a constraint and never as a syntax error. `minLength` and `maxLength`
-  count the text's UTF-8 bytes, so that every port refuses the same texts, and `maxLength` is 1 to
-  1,024, 128 by default. A text is counted by ltr8-unicode-units' bounds, no further than the answer
-  needs, so a long text costs what the limit does. `README.md` states the figures
-  (`length.test.ts`).
+  count the text's code points, a lone surrogate counting one, so that every port refuses the same
+  texts, and `maxLength` is 1 to 1,024, 128 by default. A text is counted by ltr8-unicode-units'
+  bounds, no further than the answer needs, so a long text costs what the limit does. `README.md`
+  states the figures (`length.test.ts`).
 - **A short text makes no long number**: `parseDecimal`, and `parseBigInt` of a decimal, hold
   `maxLength` on the digits of the value written out too, before it is made. A form, which does not
   say what limit it was read under, is held to 1,024 (`length.test.ts`).
