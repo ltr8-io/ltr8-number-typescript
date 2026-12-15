@@ -100,9 +100,10 @@ finite.parseNumber('1e-400'); // 0
 finite.parseHexFloat('0x1.8p3'); // 12
 ```
 
-A `max` is no substitute for it. A bound judges the text's value, and an overflow begins at the point
-halfway from the greatest float to the next power of two. So a `max` at that point or past it still
-admits an infinity: under a `max` of 1e400, `1e350` is read as `Infinity`.
+A `max` is no substitute for it. A bound judges the text's value, and an overflow begins at the
+point halfway from the greatest float to the next power of two, and for a binary32, rounded twice,
+up to 2^74 below it (below). So a `max` at or past where an overflow begins still admits an
+infinity: under a `max` of 1e400, `1e350` is read as `Infinity`.
 
 A binary32 is rounded twice, to the nearest binary64 and that to the nearest binary32, which the hub
 lists among its
