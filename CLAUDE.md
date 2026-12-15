@@ -3,10 +3,7 @@
 A TypeScript library that reads a number's text in full and gives its exact value: RFC 8259's
 `number`, and the forms other standards define. Its runtime dependencies are of the ltr8 family
 alone. It has one, `@ltr8/unicode-units`, which counts a text in code points and quotes a refused
-one, and `scripts/smoke.sh` checks that the archive installs nothing but itself and that. Until the
-units library is published, `package.json` takes it by commit,
-`github:ltr8-io/ltr8-unicode-units-typescript#<sha>`, which a release replaces with the published
-version.
+one, and `scripts/smoke.sh` checks that the archive installs nothing but itself and that.
 
 `README.md` is the account a consumer reads.
 

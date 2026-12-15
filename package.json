@@ -76,6 +76,6 @@
     "vitest": "4.1.11"
   },
   "dependencies": {
-    "@ltr8/unicode-units": "github:ltr8-io/ltr8-unicode-units-typescript#d877682f39698f1f8366bbff83b2db289197ed6a"
+    "@ltr8/unicode-units": "^1.0.0"
   }
 }
