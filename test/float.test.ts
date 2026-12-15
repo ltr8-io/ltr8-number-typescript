@@ -271,7 +271,18 @@ describe('refuseOverflow', () => {
     expect(refusing.hexFloatRefusal('0x1p1024')).toStrictEqual(OVERFLOW);
     expect(all(options).numberRefusal('1e999')).toStrictEqual({ constraint: 'MAX' });
     expect(all(options).hexFloatRefusal('0x1p1024')).toStrictEqual({ constraint: 'MAX' });
-    // A bound past the greatest float admits a text that is an infinity, though no infinity.
+    // A bound where an overflow begins, or past it, admits a text that is an infinity, though no
+    // infinity. One past the greatest float and short of there does not.
+    const start32 = 2n ** 128n - 2n ** 103n;
+    const start64 = 2n ** 1024n - 2n ** 970n;
+    const at = (unscaled: bigint): NumberParser => all({ max: { unscaled, exponent: 0 } });
+    expect(at(start32).parseBinary32(String(start32))).toBe(Infinity);
+    expect(at(start64).parseNumber(String(start64))).toBe(Infinity);
+    expect(at(start64 - 1n).numberRefusal(String(start64))).toStrictEqual({ constraint: 'MAX' });
+    expect(at(start64 - 1n).parseNumber(String(start64 - 1n))).toBe(Number.MAX_VALUE);
+    const between = all({ max: d('3.4028235e38') });
+    expect(between.binary32Refusal('3.4028236e38')).toStrictEqual({ constraint: 'MAX' });
+    expect(between.parseBinary32('3.4028235e38')).toBe(Math.fround(3.4028235e38));
     const wide = all({ max: d('1e400') });
     expect(wide.parseNumber('1e350')).toBe(Infinity);
     expect(wide.parseBinary32('1e350')).toBe(Infinity);
@@ -369,6 +380,31 @@ describe('a bound and a step on a hexadecimal float', () => {
     expect(equal).toBeGreaterThan(500);
     expect(multiples).toBeGreaterThan(500);
   }, 60_000);
+
+  it('judge every digit of a long fraction', () => {
+    // 1 + 16^-n, which a decimal writes exactly with 4n digits after the point.
+    for (const n of [50, 64, 200]) {
+      const text = (last: string): string => `0x1.${'0'.repeat(n - 1)}${last}p0`;
+      const value: Decimal = {
+        unscaled: (16n ** BigInt(n) + 1n) * 5n ** BigInt(4 * n),
+        exponent: -4 * n,
+      };
+      for (const refusal of ['hexFloatRefusal', 'hexFloat32Refusal'] as const) {
+        const at = all({ min: value, max: value, multipleOf: value });
+        expect(at[refusal](text('1'))).toBeUndefined();
+        expect(at[refusal](text('0'))).toStrictEqual({ constraint: 'MIN' });
+        expect(at[refusal](text('2'))).toStrictEqual({ constraint: 'MAX' });
+        const under = all({ exclusiveMax: value });
+        expect(under[refusal](text('1'))).toStrictEqual({ constraint: 'EXCLUSIVE_MAX' });
+        expect(under[refusal](text('0'))).toBeUndefined();
+        const step = all({ multipleOf: { unscaled: 5n ** BigInt(4 * n), exponent: -4 * n } });
+        expect(step[refusal](text('1'))).toBeUndefined();
+        expect(step[refusal](`${text('1').slice(0, -2)}8p0`)).toStrictEqual({
+          constraint: 'MULTIPLE_OF',
+        });
+      }
+    }
+  });
 
   it('hold at the greatest and the least bound there may be', () => {
     const greatest: Decimal = { unscaled: 10n ** 1024n - 1n, exponent: 8192 };

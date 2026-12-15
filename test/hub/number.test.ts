@@ -25,6 +25,7 @@ import {
   asksJudgement,
   type CaseRefusal,
   codePointIndex,
+  type Counts,
   describeHubSuite,
   describeThrown,
   type Format,
@@ -938,4 +939,10 @@ function judge(c: HubCase): string[] {
   }
 }
 
-describeHubSuite(HUB, FORMATS, judge);
+/** What the suite comes to at the pinned commit. It changes with the pin. */
+const COUNTS: Counts = { run: 7126, skipped: { octets: 725 } };
+
+/** The capabilities this port lacks, as the hub's `docs/differences.md` lists them. */
+const DECLARED = { octets: 'every read takes a string, and none takes octets' };
+
+describeHubSuite(HUB, FORMATS, judge, COUNTS, {}, DECLARED);

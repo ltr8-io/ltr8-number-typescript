@@ -100,8 +100,9 @@ finite.parseNumber('1e-400'); // 0
 finite.parseHexFloat('0x1.8p3'); // 12
 ```
 
-A `max` is no substitute for it. A bound judges the text's value, so a `max` past the greatest float
-still admits an infinity: under a `max` of 1e400, `1e350` is read as `Infinity`.
+A `max` is no substitute for it. A bound judges the text's value, and an overflow begins at the point
+halfway from the greatest float to the next power of two. So a `max` at that point or past it still
+admits an infinity: under a `max` of 1e400, `1e350` is read as `Infinity`.
 
 A binary32 is rounded twice, to the nearest binary64 and that to the nearest binary32, which the hub
 lists among its
@@ -113,8 +114,7 @@ binary32 the other is an infinity: a few texts just below 2^128 - 2^103 read as 
 The library reads to a binary64 and to a binary32, and to no other format of IEEE 754. A binary128
 and a binary256, `float128` and `float256`, are not supported. That is a decision on what the
 library is for. Both are rare in data interchange, and call for handling of the caller's own. None
-of the languages that the library is written in, or is next to be, has a stable built-in type for
-either: Java, TypeScript, Rust, Go and Python.
+of the languages that the library is written in has a stable built-in type for either.
 
 In place of them, the form of a number holds its text whole, whatever its exponent. Its exact
 decimal does not cover the range: it has at most 1,024 digits written out, where a binary128 goes to
