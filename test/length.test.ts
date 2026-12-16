@@ -6,6 +6,7 @@ import {
   decimalText,
   JSON_NUMBER_GRAMMAR,
   NumberConstraintError,
+  NumberLimitError,
   numberFormToDecimal,
   numberGrammar,
   numberParser,
@@ -18,8 +19,15 @@ import { decimalWithin } from '../src/values.js';
 
 /** The lengths a grammar admits a text of, at most 128 unless it is given another. */
 
-const TOO_LONG = { constraint: 'MAX_LENGTH' };
-const OUTSIDE = { constraint: 'EXPONENT' };
+/** The refusal of a text longer than `bound`, the grammar's `maxLength`. */
+function tooLong(bound = 128): object {
+  return { constraint: 'MAX_LENGTH', bound };
+}
+
+/** The refusal of a decimal past decimal128's exponents, at the end it is past. */
+function outside(text: string): object {
+  return { limit: 'EXPONENT', bound: text.includes('e-') ? -6176n : 6144n };
+}
 
 /** The longest text a grammar may be given to read. */
 const LONGEST = 1024;
@@ -68,12 +76,12 @@ describe('a text past the limit', () => {
       for (const [name, parse, tryParse, refusal] of readsOf(grammar)) {
         for (const text of ['1'.repeat(129), 'x'.repeat(129), `${'1'.repeat(127)}/3`]) {
           const answered = refusal(text);
-          expect(answered, name).toStrictEqual(TOO_LONG);
+          expect(answered, name).toStrictEqual(tooLong());
           expect(Object.isFrozen(answered), name).toBe(true);
           expect(tryParse(text), name).toBeUndefined();
           const error = thrownBy(() => parse(text));
           expect(error, name).toBeInstanceOf(NumberConstraintError);
-          expect(error, name).toMatchObject(TOO_LONG);
+          expect(error, name).toMatchObject(tooLong());
           expect(error, name).not.toHaveProperty('index');
         }
         expect(refusal('x'.repeat(128)), name).toStrictEqual({ reason: 'CHARACTER', index: 0 });
@@ -99,7 +107,8 @@ describe('a text past the limit', () => {
       message: 'the text is a number of more digits than maxLength, 128',
     });
     expect(thrownBy(() => parser.parseDecimal('1e-6177'))).toMatchObject({
-      message: "the value's exponent is outside decimal128's range, -6176 to 6144",
+      message:
+        "the power of ten of the value's leading digit is less than -6176, the least decimal128 holds",
     });
     expect(thrownBy(() => JSON_NUMBER_GRAMMAR.parse('1'.repeat(129)))).toMatchObject({
       message: 'the text is longer than maxLength, 128 code points',
@@ -114,8 +123,8 @@ describe('a text past the limit', () => {
     expect(new NumberConstraintError('MAX_LENGTH').message).toBe(
       'the text is longer than maxLength',
     );
-    expect(new NumberConstraintError('EXPONENT').message).toBe(
-      "the value's exponent is outside decimal128's range, -6176 to 6144",
+    expect(new NumberLimitError('EXPONENT', 6144n).message).toBe(
+      "the power of ten of the value's leading digit is greater than 6144, the greatest decimal128 holds",
     );
     expect(new NumberConstraintError('MAX_LENGTH', 5, 'DIGITS').message).toBe(
       'the text is a number of more digits than maxLength, 5',
@@ -157,9 +166,12 @@ describe('a text past the limit', () => {
         const said = `${JSON.stringify(text)}, ${String(size)}`;
         const refusal = (options: object): unknown => numberGrammar(options).refusal(text);
         expect(refusal({ minLength: size, maxLength: size }), said).toMatchObject({ index: 0 });
-        expect(refusal({ minLength: size + 1 }), said).toEqual({ constraint: 'MIN_LENGTH' });
+        expect(refusal({ minLength: size + 1 }), said).toEqual({
+          constraint: 'MIN_LENGTH',
+          bound: size + 1,
+        });
         if (size > 1) {
-          expect(refusal({ maxLength: size - 1 }), said).toEqual(TOO_LONG);
+          expect(refusal({ maxLength: size - 1 }), said).toEqual(tooLong(size - 1));
         }
       }
     }
@@ -173,17 +185,18 @@ describe('a text past the limit', () => {
         reason: 'CHARACTER',
         index: 0,
       });
-      expect(JSON_NUMBER_GRAMMAR.refusal(past), character).toStrictEqual(TOO_LONG);
+      expect(JSON_NUMBER_GRAMMAR.refusal(past), character).toStrictEqual(tooLong());
       expect(numberGrammar({ minLength: 128 }).refusal(within), character).toMatchObject({
         reason: 'CHARACTER',
       });
       expect(numberGrammar({ minLength: 129, maxLength: 129 }).refusal(within)).toEqual({
         constraint: 'MIN_LENGTH',
+        bound: 129,
       });
     }
     const parser = numberParser({ grammar: numberGrammar({ maxLength: 3 }) });
     expect(parser.bigIntRefusal('12\u{1f600}')).toEqual({ reason: 'CHARACTER', index: 2 });
-    expect(parser.bigIntRefusal('123\u{1f600}')).toStrictEqual(TOO_LONG);
+    expect(parser.bigIntRefusal('123\u{1f600}')).toStrictEqual(tooLong(3));
   });
 
   it('is scanned, whatever the limit', () => {
@@ -237,9 +250,9 @@ describe('maxLength', () => {
     const min = { unscaled: 10n ** 1000n, exponent: 0 };
     const text = '1'.repeat(201);
     expect(numberParser({ grammar }).parseBigInt(text.slice(1))).toBe(BigInt(text.slice(1)));
-    expect(numberParser({ grammar }).bigIntRefusal(text)).toStrictEqual(TOO_LONG);
+    expect(numberParser({ grammar }).bigIntRefusal(text)).toStrictEqual(tooLong(200));
     const bounded = numberParser({ grammar, min });
-    expect(bounded.bigIntRefusal(text)).toStrictEqual(TOO_LONG);
+    expect(bounded.bigIntRefusal(text)).toStrictEqual(tooLong(200));
     expect(bounded.bigIntRefusal('1')).toStrictEqual({ constraint: 'MIN' });
     // A value that is held is judged by the bounds alone, however many digits it has.
     expect(bounded.violation(min)).toBeUndefined();
@@ -253,13 +266,13 @@ describe('minLength', () => {
     for (const [name, parse, tryParse, refusal] of readsOf(grammar)) {
       for (const text of ['1234', 'x', '']) {
         const answered = refusal(text);
-        expect(answered, name).toStrictEqual({ constraint });
+        expect(answered, name).toStrictEqual({ constraint, bound: 5 });
         expect(Object.isFrozen(answered), name).toBe(true);
         expect(tryParse(text), name).toBeUndefined();
         expect(
           thrownBy(() => parse(text)),
           name,
-        ).toMatchObject({ name: 'NumberConstraintError', constraint });
+        ).toMatchObject({ name: 'NumberConstraintError', constraint, bound: 5 });
       }
       expect(refusal('xxxxx'), name).toStrictEqual({ reason: 'CHARACTER', index: 0 });
     }
@@ -348,10 +361,13 @@ describe('a decimal read exactly', () => {
       '1e9007199254740993',
       '1e-99999999999999999999999999',
     ]) {
-      expect(parser.decimalRefusal(text), text).toStrictEqual(OUTSIDE);
+      expect(parser.decimalRefusal(text), text).toStrictEqual(outside(text));
       expect(Object.isFrozen(parser.decimalRefusal(text)), text).toBe(true);
       expect(parser.tryParseDecimal(text), text).toBeUndefined();
-      expect(() => parser.parseDecimal(text), text).toThrow(new NumberConstraintError('EXPONENT'));
+      const error = thrownBy(() => parser.parseDecimal(text));
+      expect(error, text).toBeInstanceOf(NumberLimitError);
+      expect(error, text).toMatchObject(outside(text));
+      expect(error, text).not.toHaveProperty('index');
     }
   });
 
@@ -363,9 +379,12 @@ describe('a decimal read exactly', () => {
           const form = float(parser.options.grammar, text);
           const value = decimalWithin(form);
           const at = leadingPower(text);
-          expect(value === undefined, text).toBe(at < -6176 || at > 6144);
-          if (value !== undefined) {
+          if (typeof value === 'bigint') {
+            expect(value, text).toBe(at < -6176 ? -6176n : 6144n);
+            expect(at < -6176 || at > 6144, text).toBe(true);
+          } else {
             expect(leadingPower(decimalText(value)), text).toBe(at);
+            expect(at >= -6176 && at <= 6144, text).toBe(true);
           }
         }
       }
@@ -386,11 +405,11 @@ describe('a decimal read exactly', () => {
 
   it('is so judged after the length and the form, and before the bounds', () => {
     const bounded = numberParser({ ...parser.options, max: { unscaled: 1n, exponent: 0 } });
-    expect(bounded.decimalRefusal('1e6145')).toStrictEqual(OUTSIDE);
+    expect(bounded.decimalRefusal('1e6145')).toStrictEqual(outside('1e6145'));
     expect(bounded.decimalRefusal('1e6144')).toStrictEqual({ constraint: 'MAX' });
     expect(bounded.decimalRefusal('1e6145x')).toMatchObject({ reason: 'CHARACTER' });
     const short = numberParser({ grammar: numberGrammar({ maxLength: 5 }) });
-    expect(short.decimalRefusal('1e6145')).toStrictEqual(TOO_LONG);
+    expect(short.decimalRefusal('1e6145')).toStrictEqual(tooLong(5));
     // A value that is held is judged by the options alone, which name no exponent.
     expect(bounded.violation({ unscaled: -1n, exponent: 5000 })).toBeUndefined();
     expect(bounded.violation({ unscaled: -1n, exponent: 7000 })).toBeUndefined();
@@ -422,7 +441,7 @@ describe('a decimal read exactly', () => {
       exponent: -6176,
     });
     for (const text of ['1e6145', '1e-6177', `1e${'9'.repeat(1000)}`]) {
-      expect(longest.decimalRefusal(text), text).toStrictEqual(OUTSIDE);
+      expect(longest.decimalRefusal(text), text).toStrictEqual(outside(text));
       expect(() => numberFormToDecimal(float(grammar, text)), text).toThrow(
         new RangeError("the value's exponent is outside decimal128's range, -6176 to 6144"),
       );
@@ -470,9 +489,13 @@ describe('an integer read from a decimal', () => {
     expect(parser.parseBigInt('0.001e130')).toBe(10n ** 127n);
     expect(parser.parseBigInt('0e700000000')).toBe(0n);
     for (const text of ['1e128', '-1e128', '12e127', '0.1e129', '1e700000000', '1e9999999999999']) {
-      expect(parser.bigIntRefusal(text), text).toStrictEqual(TOO_LONG);
+      expect(parser.bigIntRefusal(text), text).toStrictEqual(tooLong());
       expect(parser.tryParseBigInt(text), text).toBeUndefined();
       expect(() => parser.parseBigInt(text), text).toThrow(NumberConstraintError);
+      expect(
+        thrownBy(() => parser.parseBigInt(text)),
+        text,
+      ).toMatchObject(tooLong());
     }
   });
 
@@ -481,7 +504,7 @@ describe('an integer read from a decimal', () => {
       ...parser.options,
       max: { unscaled: 1n, exponent: 0 },
     });
-    expect(bounded.bigIntRefusal('1e128')).toStrictEqual(TOO_LONG);
+    expect(bounded.bigIntRefusal('1e128')).toStrictEqual(tooLong());
     expect(bounded.bigIntRefusal('1e127')).toStrictEqual({ constraint: 'MAX' });
     expect(bounded.bigIntRefusal('1e-128')).toMatchObject({ reason: 'DECIMAL' });
     expect(numberParser({ grammar: JSON_NUMBER_GRAMMAR }).bigIntRefusal('1e128')).toMatchObject({
@@ -490,13 +513,21 @@ describe('an integer read from a decimal', () => {
   });
 
   it('is so judged by no other read', () => {
-    expect(parser.int64Refusal('1e128')).toStrictEqual({ reason: 'RANGE', index: 0 });
-    expect(parser.safeIntegerRefusal('1e128')).toStrictEqual({ reason: 'RANGE', index: 0 });
+    expect(parser.int64Refusal('1e128')).toStrictEqual({
+      limit: 'RANGE',
+      bound: 2n ** 63n - 1n,
+      index: 0,
+    });
+    expect(parser.safeIntegerRefusal('1e128')).toStrictEqual({
+      limit: 'RANGE',
+      bound: 2n ** 53n - 1n,
+      index: 0,
+    });
     const short = numberParser({
       grammar: numberGrammar({ maxLength: 3 }),
       allowIntegralDecimals: true,
     });
-    expect(short.bigIntRefusal('1e9')).toStrictEqual(TOO_LONG);
+    expect(short.bigIntRefusal('1e9')).toStrictEqual(tooLong(3));
     expect(short.parseInt64('1e9')).toBe(10n ** 9n);
     expect(short.parseSafeInteger('1e9')).toBe(1e9);
     expect(parser.parseNumber('1e128')).toBe(1e128);
@@ -510,7 +541,7 @@ describe('an integer read from a decimal', () => {
     });
     expect(longest.parseBigInt('1e1023')).toBe(10n ** 1023n);
     for (const text of ['1e1024', '1e700000000', `1e${'9'.repeat(1000)}`]) {
-      expect(longest.bigIntRefusal(text)).toStrictEqual(TOO_LONG);
+      expect(longest.bigIntRefusal(text)).toStrictEqual(tooLong(LONGEST));
     }
     expect(longest.parseBigInt(`0e${'9'.repeat(1000)}`)).toBe(0n);
   });
@@ -547,8 +578,8 @@ describe('README.md', () => {
     // A decimal's exponents, and the digits decimalText writes of the smallest.
     const exact = numberParser({ grammar: JSON_NUMBER_GRAMMAR });
     expect(exact.parseDecimal('1e6144')).toStrictEqual({ unscaled: 1n, exponent: 6144 });
-    expect(exact.decimalRefusal('1e6145')).toStrictEqual({ constraint: 'EXPONENT' });
-    expect(exact.decimalRefusal('1e-6177')).toStrictEqual({ constraint: 'EXPONENT' });
+    expect(exact.decimalRefusal('1e6145')).toStrictEqual({ limit: 'EXPONENT', bound: 6144n });
+    expect(exact.decimalRefusal('1e-6177')).toStrictEqual({ limit: 'EXPONENT', bound: -6176n });
     expect(exact.parseDecimal('0e-9999')).toStrictEqual({ unscaled: 0n, exponent: -6176 });
     expect(decimalText(exact.parseDecimal('1e-6176')).replace('.', '')).toHaveLength(6177);
     expect(numberGrammar({ maxLength: LONGEST }).isValid('1'.repeat(LONGEST))).toBe(true);

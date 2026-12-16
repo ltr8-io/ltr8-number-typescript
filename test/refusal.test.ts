@@ -3,6 +3,7 @@ import {
   JSON_NUMBER_GRAMMAR,
   NumberConstraintError,
   type NumberConstraintOptions,
+  NumberLimitError,
   type NumberGrammar,
   type NumberParser,
   numberParser,
@@ -13,8 +14,8 @@ import {
 import { ALL_ON, JSON_LONGEST, fuzz, grammarOf, seeded, show } from './grammars.js';
 
 /**
- * A refusal answered as data is the refusal thrown: the same reason and index, or the same
- * constraint, and nothing of a text that is read.
+ * A refusal answered as data is the refusal thrown: the same reason and index, the same constraint
+ * and bound, or the same limit, bound and index, and nothing of a text that is read.
  */
 
 /** What a raising read threw, as the data a refusal function answers, or `undefined` if it read. */
@@ -26,7 +27,14 @@ function thrownBy(read: () => unknown): NumberRefusal | undefined {
       return { reason: e.reason, index: e.index };
     }
     if (e instanceof NumberConstraintError) {
-      return { constraint: e.constraint };
+      return e.bound === undefined
+        ? { constraint: e.constraint }
+        : { constraint: e.constraint, bound: e.bound };
+    }
+    if (e instanceof NumberLimitError) {
+      return e.index === undefined
+        ? { limit: e.limit, bound: e.bound }
+        : { limit: e.limit, bound: e.bound, index: e.index };
     }
     throw e;
   }
@@ -310,13 +318,29 @@ describe("a parser's refusals", () => {
     expect(parser.int64Refusal('1.5')).toEqual({ reason: 'DECIMAL', index: 1 });
     expect(parser.int64Refusal('15e-1')).toEqual({ reason: 'DECIMAL', index: 2 });
     expect(parser.int64Refusal('.nan')).toEqual({ reason: 'SPECIAL_VALUE', index: 0 });
-    expect(parser.int64Refusal('9223372036854775808')).toEqual({ reason: 'RANGE', index: 0 });
-    expect(parser.safeIntegerRefusal('9007199254740992')).toEqual({ reason: 'RANGE', index: 0 });
-    expect(parser.numberRefusal('1e400')).toEqual({ reason: 'RANGE', index: 0 });
+    expect(parser.int64Refusal('9223372036854775808')).toStrictEqual({
+      limit: 'RANGE',
+      bound: 2n ** 63n - 1n,
+      index: 0,
+    });
+    expect(parser.int64Refusal('-9223372036854775809')).toStrictEqual({
+      limit: 'RANGE',
+      bound: -(2n ** 63n),
+      index: 0,
+    });
+    expect(parser.safeIntegerRefusal('9007199254740992')).toStrictEqual({
+      limit: 'RANGE',
+      bound: 2n ** 53n - 1n,
+      index: 0,
+    });
+    expect(parser.numberRefusal('1e400')).toStrictEqual({ constraint: 'REFUSE_OVERFLOW' });
     expect(parser.hexFloatRefusal('0x1.8')).toEqual({ reason: 'END', index: 5 });
     expect(parser.hexFloatRefusal('0x1p3')).toBeUndefined();
     expect(parser.hexFloatRefusal('0x1p4')).toEqual({ constraint: 'MAX' });
-    expect(parser.decimalRefusal('1e2147483649')).toEqual({ constraint: 'EXPONENT' });
+    expect(parser.decimalRefusal('1e2147483649')).toStrictEqual({
+      limit: 'EXPONENT',
+      bound: 6144n,
+    });
     expect(parser.bigIntRefusal('.inf')).toEqual({ reason: 'SPECIAL_VALUE', index: 0 });
     expect(parser.int64Refusal('11')).toEqual({ constraint: 'MAX' });
     expect(parser.numberRefusal('.inf')).toEqual({ constraint: 'MAX' });
@@ -336,7 +360,7 @@ describe("a parser's refusals", () => {
 
   it('answer every reason with its index, frozen', () => {
     const parser = numberParser({ grammar: ALL_ON });
-    for (const text of ['', '1x', '1.5', '.nan', '99999999999999999999']) {
+    for (const text of ['', '1x', '1.5', '.nan']) {
       const refused = parser.int64Refusal(text);
       expect(refused !== undefined && 'reason' in refused && 'index' in refused, text).toBe(true);
       expect(Object.isFrozen(refused), text).toBe(true);
@@ -349,8 +373,14 @@ describe("a parser's refusals", () => {
       allowIntegralDecimals: true,
       max: DECIMALS.parseDecimal('1000'),
     });
-    expect(parser.bigIntRefusal('1e100000000')).toEqual({ constraint: 'MAX_LENGTH' });
-    expect(parser.decimalRefusal('1e100000000')).toEqual({ constraint: 'EXPONENT' });
+    expect(parser.bigIntRefusal('1e100000000')).toStrictEqual({
+      constraint: 'MAX_LENGTH',
+      bound: 1024,
+    });
+    expect(parser.decimalRefusal('1e100000000')).toStrictEqual({
+      limit: 'EXPONENT',
+      bound: 6144n,
+    });
     expect(parser.decimalRefusal('1e1023')).toEqual({ constraint: 'MAX' });
     expect(parser.numberRefusal('1e100000000')).toEqual({ constraint: 'MAX' });
     expect(parser.hexFloatRefusal('0x1p100000000')).toEqual({ constraint: 'MAX' });

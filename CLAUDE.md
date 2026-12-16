@@ -210,14 +210,16 @@ Each is easy to break silently; the test that holds it is named.
   by every read but a scan, as a constraint and never as a syntax error. `minLength` and `maxLength`
   count the text's code points, a lone surrogate counting one, so that every port refuses the same
   texts, and `maxLength` is 1 to 1,024, 128 by default. A text is counted by ltr8-unicode-units'
-  bounds, no further than the answer needs, so a long text costs what the limit does. `README.md`
-  states the figures (`length.test.ts`).
+  bounds, no further than the answer needs, so a long text costs what the bound does. A refusal
+  for a length carries the `bound` it was held to. `README.md` states the figures
+  (`length.test.ts`).
 - **A short text makes no long number**: `parseBigInt` of a decimal holds `maxLength` on the digits
   of the integer written out too, before it is made. `parseDecimal` holds the power of ten of the
   value's leading digit to decimal128's, -6,176 to 6,144, judged from the digits and the exponent
-  before the value is made, and refuses past it for `EXPONENT`; a zero is always read, its exponent
-  clamped at -6,176 (ltr8-io/ltr8-number#50). A form, which does not say what grammar read it, is
-  held to the same exponents and to 1,024 digits (`length.test.ts`, `values.test.ts`).
+  before the value is made, and refuses past it for the limit `EXPONENT`; a zero is always read,
+  its exponent clamped at -6,176 (ltr8-io/ltr8-number#50). A form, which does not say what grammar
+  read it, is held to the same exponents and to 1,024 digits (`length.test.ts`,
+  `values.test.ts`).
 - **Equal values read equal, and a form keeps what was written** (`grammar.test.ts`,
   `values.test.ts`).
 - **A bound and a step judge the exact value of the text**, never the float it rounds to, so the
@@ -227,14 +229,23 @@ Each is easy to break silently; the test that holds it is named.
   `float.test.ts`).
 - **A read answers its value or its refusal, and never the host's error**, whatever the text's
   length (`length.test.ts`).
-- **Every limit is one that every host holds with no code of its own.** A bound or a step has at
-  most 1,024 digits and an exponent of -8,192 to 8,192, and one past either makes no parser
-  (`constraints.test.ts`). A higher limit is not a figure to change alone: where it needs a chunked
-  read, or a rule for one host, it is too high.
+- **Every figure an option is held to is one that every host holds with no code of its own.** A
+  bound or a step has at most 1,024 digits and an exponent of -8,192 to 8,192, and one past either
+  makes no parser (`constraints.test.ts`). A higher figure is not one to change alone: where it
+  needs a chunked read, or a rule for one host, it is too high.
+- **A refusal is one of three kinds**, by what its receiver must do: a `NumberSyntaxError` changes
+  the text, a `NumberConstraintError` moves an option, and a `NumberLimitError` stores the value
+  another way. A limit is one the hub's README lists under `## The limits`, `RANGE` of an integer
+  and `EXPONENT` of a decimal, and carries its `bound` as a `bigint` and the case's index; a
+  constraint carries the `bound` of a length alone. `NumberParserError` is the union and
+  `isNumberParserError` its guard (ltr8-io-standards `docs/limits.md`). `test/hub/number.test.ts`
+  reads the README's list through `suiteLimits` and holds every case refused for one to the limit
+  kind (`kinds.test.ts`, `test/hub/number.test.ts`).
 - **Only the four reads of a float round**: `parseNumber`, `parseBinary32`, `parseHexFloat` and
   `parseHexFloat32`, each to the nearest, which past the greatest is an infinity. With
-  `refuseOverflow` a finite text that rounds to one is `RANGE`, as an integer past its target always
-  is (`parser.test.ts`, `float.test.ts`).
+  `refuseOverflow` a finite text that rounds to one is refused for the constraint
+  `REFUSE_OVERFLOW`, and an integer past its target is always the limit `RANGE` (`parser.test.ts`,
+  `float.test.ts`).
 - **A scan gives back nothing it took**: `1.` refuses, and does not end at the `1`
   (`scan.test.ts`).
 - **A binary32 is rounded twice**, to the binary64 and then by `Math.fround`, which the hub's
@@ -244,10 +255,10 @@ Each is easy to break silently; the test that holds it is named.
 - **A refusal as data is the one the error carries**, of the functions and of a parser alike
   (`refusal.test.ts`).
 - **A refusal holds nothing of the input**, safe to log: a message states the reason and the
-  index, or the option and the limit of one on a length, and no character of the text and no value
-  it writes; no field of an error or of a refusal returns the text, and no error has a cause. A
-  caller that shows the text quotes it with ltr8-unicode-units' `quote` (`no-input.test.ts`,
-  `syntax-error.test.ts`).
+  index, the option and the bound of one on a length, or the limit and its bound, and no character
+  of the text and no value it writes; no field of an error or of a refusal returns the text, and no
+  error has a cause. A caller that shows the text quotes it with ltr8-unicode-units' `quote`
+  (`no-input.test.ts`, `syntax-error.test.ts`).
 - **Every case of the hub's suite runs and passes, skipping none** (`test/hub/number.test.ts`). A
   failing case is a defect of the library or of the case, and either is an issue at the hub: neither
   the reader nor the case is bent to pass.

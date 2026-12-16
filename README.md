@@ -90,12 +90,12 @@ value.
 
 Each answers a `number`, the float nearest the text's value, ties to even. Past the greatest float
 that is an infinity, and below half the least a zero. A parser given `refuseOverflow` refuses a
-finite text that rounds to an infinity, as `RANGE`. It refuses no zero, and not `.inf`, which says
-what it is:
+finite text that rounds to an infinity, for the constraint `REFUSE_OVERFLOW`. It refuses no zero,
+and not `.inf`, which says what it is:
 
 ```ts
 const finite = numberParser({ grammar: JSON_NUMBER_GRAMMAR, refuseOverflow: true });
-finite.numberRefusal('1e999'); // { reason: 'RANGE', index: 0 }
+finite.numberRefusal('1e999'); // { constraint: 'REFUSE_OVERFLOW' }
 finite.parseNumber('1e-400'); // 0
 finite.parseHexFloat('0x1.8p3'); // 12
 ```
@@ -110,7 +110,7 @@ lists among its
 [differences](https://github.com/ltr8-io/ltr8-number/blob/main/docs/differences.md). So a few texts
 beside the point halfway between two binary32 values read as the other of the two. At the greatest
 binary32 the other is an infinity: a few texts just below 2^128 - 2^103 read as `Infinity`, or are
-`RANGE` under `refuseOverflow`.
+refused for `REFUSE_OVERFLOW` under `refuseOverflow`.
 
 The library reads to a binary64 and to a binary32, and to no other format of IEEE 754. A binary128
 and a binary256, `float128` and `float256`, are not supported. That is a decision on what the
@@ -123,27 +123,54 @@ exponent is held to decimal128's (below).
 
 ## What it refuses
 
-A text refused is a `NumberSyntaxError`, a `SyntaxError`, with a `reason` and an `index` in UTF-16
-units, as `String.prototype.at` takes it:
+A read refuses with one of three kinds of error, told apart by `instanceof`, and each read has a
+refusal function that answers the same as frozen data and makes no error:
 
-| `reason`        | What is wrong                                                                          |
-| --------------- | -------------------------------------------------------------------------------------- |
-| `CHARACTER`     | a character no text of the form continues with                                         |
-| `END`           | the text ends before its form is complete: `-`, `1.`, `0x`                             |
-| `DECIMAL`       | a decimal read as an integer                                                           |
-| `SPECIAL_VALUE` | `.nan` or an infinity read to a target that has none                                   |
-| `RANGE`         | an integer the target does not hold, or, with `refuseOverflow`, a float that overflows |
+| Error                                   | Refuses                                                                    | The caller                                            |
+| --------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `NumberSyntaxError`, a `SyntaxError`    | a text that is not of the form, or that the target of the read cannot take | changes the text                                      |
+| `NumberConstraintError`, a `RangeError` | a text or a value that an option of the grammar or the parser refuses      | moves the option                                      |
+| `NumberLimitError`, a `RangeError`      | a value past a limit of the read, which no option moves                    | stores the value another way, or reads it another way |
+
+`NumberParserError` is the type of the three, and `isNumberParserError(error)` answers whether an
+error is one of them. A `tryParse` throws nothing, whatever it is given.
+
+A `NumberSyntaxError` has a `reason` and an `index` in UTF-16 units, as `String.prototype.at` takes
+it:
+
+| `reason`        | What is wrong                                              |
+| --------------- | ---------------------------------------------------------- |
+| `CHARACTER`     | a character no text of the form continues with             |
+| `END`           | the text ends before its form is complete: `-`, `1.`, `0x` |
+| `DECIMAL`       | a decimal read as an integer                               |
+| `SPECIAL_VALUE` | `.nan` or an infinity read to a target that has none       |
+
+A grammar refuses with the first two only. A `NumberConstraintError` has the `constraint` and no
+index: `MIN_LENGTH` or `MAX_LENGTH` of a text whose length the grammar does not admit, with the
+`bound` it was held to, the `minLength` or the `maxLength`; `REFUSE_OVERFLOW`; and `MIN`,
+`EXCLUSIVE_MIN`, `MAX`, `EXCLUSIVE_MAX` and `MULTIPLE_OF` of a value. Only a length has a `bound`.
+
+A `NumberLimitError` has the `limit`, its `bound`, a `bigint`, the end of the limit the value is
+past, and the `index` where the limit names one:
+
+| `limit`    | Of                               | `bound`                                                                                                         | `index`                |
+| ---------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `RANGE`    | `parseInt64`, `parseSafeInteger` | by the value's sign, the least or the greatest the target holds: -2^63 or 2^63 - 1, and -(2^53 - 1) or 2^53 - 1 | 0, the first character |
+| `EXPONENT` | `parseDecimal`                   | -6,176 or 6,144, the end of decimal128's exponents that the power of ten of the leading digit is past           | none                   |
+
+```ts
+json.int64Refusal('-9223372036854775809'); // { limit: 'RANGE', bound: -9223372036854775808n, index: 0 }
+json.decimalRefusal('1e6145'); // { limit: 'EXPONENT', bound: 6144n }
+```
 
 A minor version may add a reason; a caller that matches every reason keeps a default case.
 A minor version may add a constraint; a caller that matches every constraint keeps a default case.
-
-A grammar refuses with the first two only. A text of a length the grammar does not admit, or a value
-that a parser's options refuse, is a `NumberConstraintError`, a `RangeError`, with the `constraint`
-and no index. Each read has its refusal, which answers the same as frozen data and makes no error,
-and a `tryParse` throws nothing, whatever it is given.
+A minor version may add a limit, or a kind of refusal, too; a caller that matches every one keeps
+a default case.
 
 A refusal holds nothing of the input, and is safe to log whatever was read. Its message states the
-reason and the index, or the option and the limit of one on a length, and no character of the text
+reason and the index, the option and the bound of one on a length, or the limit and its bound, and
+no character of the text
 and no value it writes: `the text has a character out of place at index 2`,
 `the value is less than min`. No field of an error or of a refusal returns the text, and no error
 has a cause. A caller that shows the text quotes it itself, with `@ltr8/unicode-units`' `quote`:
@@ -165,27 +192,27 @@ if (refusal !== undefined && 'reason' in refusal) {
 | A number, rational, complex number or hexadecimal float                       | 128     | 1,024   | Code points of the text, every sign, point, separator and letter among them                                 |
 | An integer read from a decimal, by `parseBigInt` with `allowIntegralDecimals` | 128     | 1,024   | Code points of the text, and then digits of the integer, those an exponent adds among them: `1e128` has 129 |
 
-Both limits are this library's and no standard's. Every integer of 256 bits fits the default, in
+Both bounds are this library's and no standard's. Every integer of 256 bits fits the default, in
 decimal or hexadecimal, with a separator every three digits, and a grammar takes a longer one, up to
 1,024:
 
 ```ts
 const long = numberGrammar({ maxLength: 1000 });
 const modulus = numberParser({ grammar: long }).tryParseBigInt('9'.repeat(617)); // a bigint
-JSON_NUMBER_GRAMMAR.refusal('9'.repeat(617)); // { constraint: 'MAX_LENGTH' }
+JSON_NUMBER_GRAMMAR.refusal('9'.repeat(617)); // { constraint: 'MAX_LENGTH', bound: 128 }
 ```
 
-A longer number is for a reader of its own, and `maxLength` takes no word for no limit. The length
+A longer number is for a reader of its own, and `maxLength` takes no word for no bound. The length
 is the text's code points, a lone surrogate counting one, the same in every language, and for every
 number that is its characters. It bounds the work a text costs and not the value, which `max` does.
 
-An exponent makes a long number of a short text, which is why an exact integer is held to the limit
-on its digits too. The message then says `the text is a number of more digits than maxLength, 128`.
+An exponent makes a long number of a short text, which is why an exact integer is held to
+`maxLength` on its digits too. The message then says `the text is a number of more digits than maxLength, 128`.
 A read of a float rounds, and reads `1e200` and `1e-200`.
 
 An exact decimal is held to IEEE 754 decimal128's exponents instead: the power of ten of its leading
 digit lies from -6,176 to 6,144, subnormals included, so `1e6144`, `9.99e6144` and `1e-6176` are
-read, and `1e6145` and `1e-6177` refused for the constraint `EXPONENT`, which no option sets. A zero
+read, and `1e6145` and `1e-6177` refused for the limit `EXPONENT`, which no option moves. A zero
 is always read, its places after the point clamped at 6,176: `0e-9999` is 0 and -6,176. A literal's
 length and a value's size are two bounds. A decimal holds `1e1024` as 1 and 1,024, cheaply, where an
 integer is written out whole, so `decimalText` of a decimal read is as long as its value is large or
@@ -193,7 +220,7 @@ small, to 6,177 digits. A form keeps its exponent as it is written, and `numberF
 `complexFormToComplex` hold it as `parseDecimal` does, and its digits to the 1,024 of the longest
 text, throwing a `RangeError` past either.
 
-A text past the limit is refused before any of it is read as a number, so it may be one or not. It
+A text past `maxLength` is refused before any of it is read as a number, so it may be one or not. It
 is refused for the constraint `MAX_LENGTH`: a `NumberConstraintError`, whose message says `the text
 is longer than maxLength, 128 code points`, and never the `NumberSyntaxError` of a malformed text. A
 `tryParse` answers `undefined` for both, and a refusal tells them apart: `'constraint' in refusal`.
@@ -203,7 +230,7 @@ it makes nothing and takes time in line with the text:
 ```ts
 const token = '9'.repeat(617);
 JSON_NUMBER_GRAMMAR.tryParse(token); // undefined
-JSON_NUMBER_GRAMMAR.tryScan(token) === token.length; // true: a number, and one past the limit
+JSON_NUMBER_GRAMMAR.tryScan(token) === token.length; // true: a number, and one past maxLength
 ```
 
 `minLength` is optional, and refuses a text as `MIN_LENGTH` in the same way. One above 128 needs a

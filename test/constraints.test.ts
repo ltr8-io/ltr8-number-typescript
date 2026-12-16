@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   JSON_NUMBER_GRAMMAR,
   NumberConstraintError,
+  NumberLimitError,
   numberOptionViolations,
   numberParser,
   NumberSyntaxError,
@@ -55,6 +56,8 @@ function verdict(parser: NumberParser, target: Target, text: string): string {
   } catch (error) {
     if (error instanceof NumberConstraintError) {
       answer = error.constraint;
+    } else if (error instanceof NumberLimitError) {
+      answer = `${error.limit} past ${String(error.bound)}`;
     } else if (error instanceof NumberSyntaxError) {
       answer = `${error.reason} at ${String(error.index)}`;
     } else {
@@ -287,13 +290,15 @@ describe('the constraints', () => {
     });
     expect(verdict(bounded, 'INT64', '1.5')).toBe('DECIMAL at 1');
     expect(verdict(bounded, 'SAFE_INTEGER', '1.5')).toBe('DECIMAL at 1');
-    expect(verdict(bounded, 'INT64', '9223372036854775808')).toBe('RANGE at 0');
-    expect(verdict(bounded, 'SAFE_INTEGER', '9007199254740992')).toBe('RANGE at 0');
+    expect(verdict(bounded, 'INT64', '9223372036854775808')).toBe('RANGE past 9223372036854775807');
+    expect(verdict(bounded, 'SAFE_INTEGER', '9007199254740992')).toBe(
+      'RANGE past 9007199254740991',
+    );
     expect(verdict(bounded, 'INT64', '9007199254740992')).toBe('MAX');
-    expect(verdict(bounded, 'NUMBER', '1e400')).toBe('RANGE at 0');
-    expect(verdict(bounded, 'BINARY32', '-1e40')).toBe('RANGE at 0');
+    expect(verdict(bounded, 'NUMBER', '1e400')).toBe('REFUSE_OVERFLOW');
+    expect(verdict(bounded, 'BINARY32', '-1e40')).toBe('REFUSE_OVERFLOW');
     expect(verdict(bounded, 'NUMBER', '1e40')).toBe('MAX');
-    expect(verdict(bounded, 'DECIMAL', '1e2147483649')).toBe('EXPONENT');
+    expect(verdict(bounded, 'DECIMAL', '1e2147483649')).toBe('EXPONENT past 6144');
     expect(verdict(bounded, 'INT64', '1x')).toBe('CHARACTER at 1');
   });
 
@@ -307,13 +312,13 @@ describe('the constraints', () => {
     expectBroken(bounded, '1e1024', 'MAX', ['DECIMAL']);
     expectBroken(bounded, '-1e6144', 'MIN', ['DECIMAL']);
     expectBroken(bounded, '1e99999999999', 'MAX_LENGTH', ['BIGINT']);
-    expectBroken(bounded, '1e99999999999', 'EXPONENT', ['DECIMAL']);
+    expect(verdict(bounded, 'DECIMAL', '1e99999999999')).toBe('EXPONENT past 6144');
     // A decimal that a program holds is of any exponent, and is judged by the bounds alone.
     const far = (unscaled: bigint, exponent: number): Decimal => ({ unscaled, exponent });
     expect(bounded.violation(far(1n, 100000000))).toBe('MAX');
     expect(bounded.violation(far(-1n, 100000000))).toBe('MIN');
-    expect(verdict(bounded, 'INT64', '1e100000000')).toBe('RANGE at 0');
-    expect(verdict(bounded, 'SAFE_INTEGER', '1e100000000')).toBe('RANGE at 0');
+    expect(verdict(bounded, 'INT64', '1e100000000')).toBe('RANGE past 9223372036854775807');
+    expect(verdict(bounded, 'SAFE_INTEGER', '-1e100000000')).toBe('RANGE past -9007199254740991');
     const tenth = all({ multipleOf: d('0.1') });
     expect(tenth.violation(far(1n, 100000000))).toBeUndefined();
     expect(tenth.violation(far(1n, -100000000))).toBe('MULTIPLE_OF');

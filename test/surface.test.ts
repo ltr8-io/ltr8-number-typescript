@@ -16,7 +16,9 @@ describe('the surface of the library', () => {
         'numberOptionViolations',
         // Why a text, or the value it writes, was refused.
         'NumberConstraintError',
+        'NumberLimitError',
         'NumberSyntaxError',
+        'isNumberParserError',
         // What a form's value is, and a number written back.
         'floatText',
         'numberFormToBigInt',

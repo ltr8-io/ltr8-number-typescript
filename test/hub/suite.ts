@@ -281,6 +281,51 @@ export function suiteVersion(directory: string): number | Fault {
     : { file: 'README.md', fault: `states version ${String(version)}, and ${reads}` };
 }
 
+/** A refusal the hub's README lists as a limit, and the formats whose refusal it is a limit of. */
+export interface ListedLimit {
+  /** The reason or the constraint, as a case states it. */
+  readonly refusal: string;
+  readonly reads: readonly string[];
+}
+
+/** What the README says in place of the table of limits where the library has none. */
+const NO_LIMIT = 'No refusal of this library is a limit.';
+
+/**
+ * The limits the README in `directory` lists under `## The limits`, outside the contract, which
+ * its `## A limit` lays out: a row of the table headed `Refusal`, `Reads`, `What it holds` and
+ * `Bound` for each, or none where the section says {@link NO_LIMIT}. The other table of the
+ * section, of each `max_length`'s ceiling, lists no limit. A README with no such section, or
+ * whose section holds neither, is the suite's fault.
+ */
+export function suiteLimits(directory: string): readonly ListedLimit[] | Fault {
+  const text = readFileSync(join(directory, 'README.md'), 'utf8');
+  const begin = text.indexOf('\n## The limits\n');
+  if (begin < 0) return { file: 'README.md', fault: 'has no section The limits' };
+  const after = text.slice(begin + 1);
+  const end = after.search(/\n(## |<!-- common)/u);
+  const lines = (end < 0 ? after : after.slice(0, end)).split('\n');
+  const header = lines.findIndex((line) => /^\| *Refusal *\| *Reads *\|/u.test(line));
+  if (header < 0) {
+    return lines.includes(NO_LIMIT)
+      ? []
+      : { file: 'README.md', fault: `lists no limit and does not say: ${NO_LIMIT}` };
+  }
+  const limits: ListedLimit[] = [];
+  for (const line of lines.slice(header + 2)) {
+    if (!line.startsWith('|')) break;
+    const [refusal, reads] = line
+      .split('|')
+      .slice(1, 3)
+      .map((cell) => cell.trim());
+    limits.push({
+      refusal: (refusal ?? '').replace(/`/gu, ''),
+      reads: (reads ?? '').split(',').map((format) => format.trim().replace(/`/gu, '')),
+    });
+  }
+  return limits;
+}
+
 /**
  * Reads every file of the suite in `directory`, holding each to the contract. `formats` is what
  * the hub's README lists, by format. A suite of a version this reader does not read is its

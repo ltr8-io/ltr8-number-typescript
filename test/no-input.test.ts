@@ -6,6 +6,7 @@ import {
   numberGrammar,
   numberParser,
   NumberConstraintError,
+  NumberLimitError,
   NumberSyntaxError,
   type Decimal,
   type NumberRefusal,
@@ -14,13 +15,14 @@ import { ALL_ON, fuzz, seeded } from './grammars.js';
 
 /**
  * A refusal holds nothing of the input: no character of the text, no quotation, no value it
- * writes, no field made of it and no cause. What it says is its reason and its index, or the
- * option that refused it and that option's limit, and a caller that would show the text has it.
+ * writes, no field made of it and no cause. What it says is its reason and its index, the option
+ * that refused it and the bound of one on a length, or the limit it is past and that limit's
+ * bound, and a caller that would show the text has it.
  */
 
 /** Letters and digits that no word of a message holds, three of them in a row. */
 const LETTERS = 'Zq7Wv3KxPm9';
-/** Digits, which a `number` is made of, that no index or limit a message states holds. */
+/** Digits, which a `number` is made of, that no index or bound a message states holds. */
 const DIGITS = '94673502';
 /** Hexadecimal digits, which a hexadecimal float is made of. */
 const HEX = '7Fe3Bd9cA4';
@@ -116,18 +118,6 @@ const SYNTAX: readonly Refused[] = [
     { reason: 'DECIMAL', index: DIGITS.length },
   ],
   [
-    'a safe integer, RANGE',
-    () => PARSER.parseSafeInteger(DIGITS.repeat(3)),
-    () => PARSER.safeIntegerRefusal(DIGITS.repeat(3)),
-    { reason: 'RANGE', index: 0 },
-  ],
-  [
-    'an int64, RANGE',
-    () => PARSER.parseInt64(`-${DIGITS.repeat(3)}`),
-    () => PARSER.int64Refusal(`-${DIGITS.repeat(3)}`),
-    { reason: 'RANGE', index: 0 },
-  ],
-  [
     'an int64, SPECIAL_VALUE',
     () => PARSER.parseInt64('-.inf'),
     () => PARSER.int64Refusal('-.inf'),
@@ -140,18 +130,6 @@ const SYNTAX: readonly Refused[] = [
     { reason: 'END', index: DIGITS.length + 1 },
   ],
   [
-    'a number, RANGE under refuseOverflow',
-    () => FINITE.parseNumber(`${DIGITS}e999`),
-    () => FINITE.numberRefusal(`${DIGITS}e999`),
-    { reason: 'RANGE', index: 0 },
-  ],
-  [
-    'a binary32, RANGE under refuseOverflow',
-    () => FINITE.parseBinary32(`${DIGITS}e99`),
-    () => FINITE.binary32Refusal(`${DIGITS}e99`),
-    { reason: 'RANGE', index: 0 },
-  ],
-  [
     'a hexadecimal float, CHARACTER',
     () => PARSER.parseHexFloat(`0x${HEX}${LETTERS}`),
     () => PARSER.hexFloatRefusal(`0x${HEX}${LETTERS}`),
@@ -162,12 +140,6 @@ const SYNTAX: readonly Refused[] = [
     () => PARSER.parseHexFloat(`0x${HEX}.${HEX}p`),
     () => PARSER.hexFloatRefusal(`0x${HEX}.${HEX}p`),
     { reason: 'END', index: 2 * HEX.length + 4 },
-  ],
-  [
-    'a hexadecimal binary32, RANGE under refuseOverflow',
-    () => FINITE.parseHexFloat32(`0x${HEX}p999`),
-    () => FINITE.hexFloat32Refusal(`0x${HEX}p999`),
-    { reason: 'RANGE', index: 0 },
   ],
   [
     'a bigint, DECIMAL',
@@ -194,49 +166,61 @@ const CONSTRAINT: readonly Refused[] = [
     'a grammar, MIN_LENGTH',
     () => numberGrammar({ minLength: 20 }).parse(DIGITS),
     () => numberGrammar({ minLength: 20 }).refusal(DIGITS),
-    { constraint: 'MIN_LENGTH' },
+    { constraint: 'MIN_LENGTH', bound: 20 },
   ],
   [
     'a grammar, MAX_LENGTH',
     () => JSON_NUMBER_GRAMMAR.parse(`${DIGITS.repeat(20)}${LETTERS}`),
     () => JSON_NUMBER_GRAMMAR.refusal(`${DIGITS.repeat(20)}${LETTERS}`),
-    { constraint: 'MAX_LENGTH' },
+    { constraint: 'MAX_LENGTH', bound: 128 },
   ],
   [
     'a rational, MAX_LENGTH',
     () => JSON_NUMBER_GRAMMAR.parseRational(`${DIGITS.repeat(20)}/${LETTERS}`),
     () => JSON_NUMBER_GRAMMAR.rationalRefusal(`${DIGITS.repeat(20)}/${LETTERS}`),
-    { constraint: 'MAX_LENGTH' },
+    { constraint: 'MAX_LENGTH', bound: 128 },
   ],
   [
     'a complex number, MAX_LENGTH',
     () => JSON_NUMBER_GRAMMAR.parseComplex(`${DIGITS.repeat(20)}i`),
     () => JSON_NUMBER_GRAMMAR.complexRefusal(`${DIGITS.repeat(20)}i`),
-    { constraint: 'MAX_LENGTH' },
+    { constraint: 'MAX_LENGTH', bound: 128 },
   ],
   [
     'a parser, MIN_LENGTH',
     () => SHORTEST.parseInt64(DIGITS),
     () => SHORTEST.int64Refusal(DIGITS),
-    { constraint: 'MIN_LENGTH' },
+    { constraint: 'MIN_LENGTH', bound: 20 },
   ],
   [
     'a parser, MAX_LENGTH of the text',
     () => PARSER.parseNumber(`${DIGITS.repeat(200)}${LETTERS}`),
     () => PARSER.numberRefusal(`${DIGITS.repeat(200)}${LETTERS}`),
-    { constraint: 'MAX_LENGTH' },
+    { constraint: 'MAX_LENGTH', bound: 1024 },
   ],
   [
     'a bigint of an integral decimal, MAX_LENGTH of its digits',
     () => INTEGRAL.parseBigInt(`${DIGITS}e200`),
     () => INTEGRAL.bigIntRefusal(`${DIGITS}e200`),
-    { constraint: 'MAX_LENGTH' },
+    { constraint: 'MAX_LENGTH', bound: 128 },
   ],
   [
-    'a decimal, EXPONENT',
-    () => PARSER.parseDecimal(`${DIGITS}e-${DIGITS}`),
-    () => PARSER.decimalRefusal(`${DIGITS}e-${DIGITS}`),
-    { constraint: 'EXPONENT' },
+    'a number, REFUSE_OVERFLOW',
+    () => FINITE.parseNumber(`${DIGITS}e999`),
+    () => FINITE.numberRefusal(`${DIGITS}e999`),
+    { constraint: 'REFUSE_OVERFLOW' },
+  ],
+  [
+    'a binary32, REFUSE_OVERFLOW',
+    () => FINITE.parseBinary32(`${DIGITS}e99`),
+    () => FINITE.binary32Refusal(`${DIGITS}e99`),
+    { constraint: 'REFUSE_OVERFLOW' },
+  ],
+  [
+    'a hexadecimal binary32, REFUSE_OVERFLOW',
+    () => FINITE.parseHexFloat32(`0x${HEX}p999`),
+    () => FINITE.hexFloat32Refusal(`0x${HEX}p999`),
+    { constraint: 'REFUSE_OVERFLOW' },
   ],
   [
     'a decimal, MIN',
@@ -288,6 +272,27 @@ const CONSTRAINT: readonly Refused[] = [
   ],
 ];
 
+const LIMIT: readonly Refused[] = [
+  [
+    'a safe integer, RANGE',
+    () => PARSER.parseSafeInteger(DIGITS.repeat(3)),
+    () => PARSER.safeIntegerRefusal(DIGITS.repeat(3)),
+    { limit: 'RANGE', bound: 2n ** 53n - 1n, index: 0 },
+  ],
+  [
+    'an int64, RANGE',
+    () => PARSER.parseInt64(`-${DIGITS.repeat(3)}`),
+    () => PARSER.int64Refusal(`-${DIGITS.repeat(3)}`),
+    { limit: 'RANGE', bound: -(2n ** 63n), index: 0 },
+  ],
+  [
+    'a decimal, EXPONENT',
+    () => PARSER.parseDecimal(`${DIGITS}e-${DIGITS}`),
+    () => PARSER.decimalRefusal(`${DIGITS}e-${DIGITS}`),
+    { limit: 'EXPONENT', bound: -6176n },
+  ],
+];
+
 describe('a refusal of a text', () => {
   it.each(SYNTAX)('of %s says its reason and index, and nothing of the text', (...refused) => {
     const [, parse, refusal, expected] = refused;
@@ -308,12 +313,24 @@ describe('a refusal of a text', () => {
     const error = thrown(parse);
     expect(error).toBeInstanceOf(NumberConstraintError);
     expect(error).toMatchObject(expected);
-    expect(Object.keys(error).sort()).toEqual(['constraint', 'name']);
+    expect(Object.keys(error).sort()).toEqual(['name', ...Object.keys(expected)].sort());
     expect('cause' in error).toBe(false);
     holdsNoPiece(saidBy(error));
     const data = refusal();
     expect(data).toStrictEqual(expected);
-    expect(Object.keys(data ?? {})).toEqual(['constraint']);
+    holdsNoPiece(Object.values(data ?? {}).map(String));
+  });
+
+  it.each(LIMIT)('of %s names the limit and its bound, and nothing of the text', (...refused) => {
+    const [, parse, refusal, expected] = refused;
+    const error = thrown(parse);
+    expect(error).toBeInstanceOf(NumberLimitError);
+    expect(error).toMatchObject(expected);
+    expect(Object.keys(error).sort()).toEqual(['name', ...Object.keys(expected)].sort());
+    expect('cause' in error).toBe(false);
+    holdsNoPiece(saidBy(error));
+    const data = refusal();
+    expect(data).toStrictEqual(expected);
     holdsNoPiece(Object.values(data ?? {}).map(String));
   });
 
@@ -330,11 +347,12 @@ describe('a refusal of a text', () => {
       INTEGRAL.parseBigInt,
       PARSER.parseDecimal,
     ];
-    const lengths = new Set([
+    const constraints = new Set([
       new NumberConstraintError('MAX_LENGTH', 128).message,
       new NumberConstraintError('MAX_LENGTH', 128, 'DIGITS').message,
       new NumberConstraintError('MAX_LENGTH', 1024).message,
       new NumberConstraintError('MAX_LENGTH', 1024, 'DIGITS').message,
+      new NumberConstraintError('REFUSE_OVERFLOW').message,
     ]);
     let refused = 0;
     for (let n = 0; n < 3000; n++) {
@@ -351,7 +369,12 @@ describe('a refusal of a text', () => {
           expect(error.message).toBe(new NumberSyntaxError(error.reason, error.index).message);
         } else if (error instanceof NumberConstraintError) {
           refused++;
-          expect(lengths).toContain(error.message);
+          expect(constraints).toContain(error.message);
+        } else if (error instanceof NumberLimitError) {
+          refused++;
+          expect(error.message).toBe(
+            new NumberLimitError(error.limit, error.bound, error.index).message,
+          );
         } else {
           expect(error).toBeUndefined();
         }

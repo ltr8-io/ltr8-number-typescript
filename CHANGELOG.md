@@ -24,6 +24,32 @@ What breaks, for a caller of `main`, since nothing is released (ltr8-io/ltr8-num
   `0e-9999` is 0 and -6,176. `numberFormToDecimal` and `complexFormToComplex` hold a form the same
   way, and its digits to 1,024. `MAX_LENGTH` with `'DIGITS'` is an integer's alone. A caller that
   matched every constraint adds `EXPONENT`.
+- A limit is a kind of refusal of its own, beside syntax and a constraint, by the rule of
+  ltr8-io-standards `docs/limits.md`: a value past a bound of the read that no option moves. It is
+  thrown as the new `NumberLimitError`, a `RangeError`, with `limit`, `'EXPONENT'` or `'RANGE'`,
+  `bound`, a `bigint`, and `index` where the limit names one, and answered as the new
+  `NumberLimitRefusal`, `{ limit, bound, index? }`, which `NumberRefusal` now holds; `'limit' in
+refusal` tells it apart.
+  - `EXPONENT` is no longer a constraint. `parseDecimal('1e6145')` throws a `NumberLimitError`
+    whose `bound` is `6144n`, and `1e-6177` one whose `bound` is `-6176n`, with no index, where
+    each threw a `NumberConstraintError` of `EXPONENT`.
+  - `RANGE` is no longer a reason. `parseInt64` and `parseSafeInteger` of an integer past the
+    target throw a `NumberLimitError` whose `bound` is the end it is past, by its sign:
+    `-(2n ** 63n)` or `2n ** 63n - 1n` of an int64, and `-(2n ** 53n - 1n)` or `2n ** 53n - 1n` of
+    a safe integer, and whose `index` is 0, where each threw a `NumberSyntaxError` of `RANGE` at 0.
+  - With `refuseOverflow`, a finite text that a float read rounds to an infinity is refused for the
+    new constraint `REFUSE_OVERFLOW`, a `NumberConstraintError`, where it was `RANGE`.
+  - `NumberParserError` is the type of the three errors, and `isNumberParserError(error)` answers
+    whether an error is one of them.
+  - A `NumberConstraintError` and a `NumberConstraintRefusal` of `MIN_LENGTH` or `MAX_LENGTH` carry
+    `bound`, the `minLength` or `maxLength` the text, or an integer's digits, was held to; every
+    other constraint has none. `new NumberConstraintError(constraint, bound?, counted?)` keeps
+    `bound` of a length alone.
+
+  A caller that matched every reason drops `RANGE`, one that matched every constraint drops
+  `EXPONENT` and adds `REFUSE_OVERFLOW`, and one that caught the two errors catches the third, or
+  asks `isNumberParserError`. A minor version may add a kind of refusal, as it may a reason, so a
+  caller that matches every kind keeps a default case.
 
 The first release. It reads a number's text in full, against a grammar the caller sets, from the
 `number` of RFC 8259 to wider forms other standards define, and gives its form as written and its

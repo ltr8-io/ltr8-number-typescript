@@ -14,8 +14,9 @@
  * `parseSafeInteger` answer a `number` that is exact or refuse. A parser's bounds and step judge the
  * exact value a text writes, never the float it rounds to.
  *
- * A text of more than 128 code points is refused unless the grammar is given another `maxLength`,
- * and an option that refuses a text is told apart from a text that is no number.
+ * A text of more than 128 code points is refused unless the grammar is given another `maxLength`.
+ * A refusal is one of three kinds, told apart: a text that is no number, one an option refuses, and
+ * a value past a limit of the read that no option moves.
  *
  * This is the whole surface, an explicit list.
  */
@@ -39,10 +40,15 @@ export {
 
 // Why a text, or the value it writes, was refused: thrown, and as data.
 export {
+  isNumberParserError,
   NumberConstraintError,
+  NumberLimitError,
   NumberSyntaxError,
   type NumberConstraint,
   type NumberConstraintRefusal,
+  type NumberLimit,
+  type NumberLimitRefusal,
+  type NumberParserError,
   type NumberRefusal,
   type NumberSyntaxReason,
   type NumberSyntaxRefusal,

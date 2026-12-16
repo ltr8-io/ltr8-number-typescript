@@ -1,15 +1,20 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { describe, expect, it } from 'vitest';
+
 import {
   type ComplexForm,
   type Decimal,
   floatText,
+  isNumberParserError,
   JSON_NUMBER_GRAMMAR,
   NumberConstraintError,
   type NumberConstraintOptions,
   type NumberForm,
   type NumberGrammar,
+  type NumberLimit,
+  NumberLimitError,
   numberFormToBigInt,
   numberGrammar,
   numberOptionViolations,
@@ -36,7 +41,9 @@ import {
   judgeOptions,
   judgeRead,
   judgeWrite,
+  type ListedLimit,
   outcomeOf,
+  suiteLimits,
   type SyntaxRefusal,
   withoutConstraints,
 } from './suite.js';
@@ -68,11 +75,18 @@ const RANGED = { ...INTEGER, RANGE: true };
 const LENGTHS = ['min_length', 'max_length'] as const;
 
 /**
- * The rules the hub's README lists for a format: constraints its parser holds every value to, which
- * no option sets. Every read of the format holds one, so no read gives a value that breaks it, and
- * the judgement of a value is not asked of a case refused for one.
+ * The constraints of a format that no read of the port gives a value past: the rule the hub's
+ * README lists for a decimal, which no option sets, and `refuse_overflow`, under which every read of
+ * a float refuses a text it rounds to an infinity. The judgement of a value is not asked of a case
+ * refused for one (Judging a case: "nor where no read of the port gives the value").
  */
-const RULES: Readonly<Record<string, readonly string[]>> = { decimal: ['exponent'] };
+const UNREAD: Readonly<Record<string, readonly string[]>> = {
+  decimal: ['exponent'],
+  binary64: ['refuse_overflow'],
+  binary32: ['refuse_overflow'],
+  'hex-float': ['refuse_overflow'],
+  'hex-float32': ['refuse_overflow'],
+};
 const SCAN: Format = {
   options: [...SWITCHES, ...LENGTHS],
   reasons: SYNTAX,
@@ -95,7 +109,7 @@ function typed(
 }
 
 /** A float of any text is the nearest, which an option may refuse. */
-const FLOAT = typed('refuse_overflow', { ...SYNTAX, RANGE: true });
+const FLOAT = typed('refuse_overflow', SYNTAX, ['refuse_overflow']);
 
 const FORMATS: Readonly<Record<string, Format>> = {
   number: FORM,
@@ -106,7 +120,7 @@ const FORMATS: Readonly<Record<string, Format>> = {
   // An integer of any size is one, and is held to the length alone.
   integer: typed('allow_integral_decimals', INTEGER),
   // A decimal's exponent is held to decimal128's, a rule of the format that no option sets.
-  decimal: typed(undefined, { ...SYNTAX, SPECIAL_VALUE: true }, RULES.decimal),
+  decimal: typed(undefined, { ...SYNTAX, SPECIAL_VALUE: true }, UNREAD.decimal),
   binary64: FLOAT,
   binary32: FLOAT,
   'hex-float': FLOAT,
@@ -301,7 +315,11 @@ function bits32Of(value: number): string {
  * An index outside the text is a fault and is thrown as one, never read as a refusal that names
  * none.
  */
-function stated(text: string, offset: number, refusal: NumberSyntaxRefusal): SyntaxRefusal {
+function stated(
+  text: string,
+  offset: number,
+  refusal: { readonly reason: string; readonly index: number },
+): SyntaxRefusal {
   const index = refusal.index - offset;
   if (!Number.isInteger(index) || index < 0 || index > text.length) {
     throw new RangeError(
@@ -311,22 +329,134 @@ function stated(text: string, offset: number, refusal: NumberSyntaxRefusal): Syn
   return { reason: refusal.reason, index: codePointIndex(text, index) };
 }
 
-/** The library's syntax refusal in what was thrown, its index counted from `offset`. */
-function syntaxOf(text: string, offset = 0): (thrown: unknown) => SyntaxRefusal | undefined {
-  return (thrown) =>
-    thrown instanceof NumberSyntaxError ? stated(text, offset, thrown) : undefined;
+// ── the limits ──────────────────────────────────────────────────────────────────────────────
+
+/** Each refusal the hub's README lists as a limit, by the name this port's limit kind gives it. */
+const PORT_LIMITS: Readonly<Record<string, NumberLimit>> = { exponent: 'EXPONENT', RANGE: 'RANGE' };
+
+/** The README's list of limits, or none where the hub is not found. */
+const LISTED = ((): readonly ListedLimit[] | { readonly fault: string } => {
+  const where = hubCases(HUB);
+  return 'missing' in where ? [] : suiteLimits(where.directory);
+})();
+
+/** The refusals the README lists as limits of `format`. */
+function limitsOf(format: string): ReadonlySet<string> {
+  if ('fault' in LISTED) return new Set();
+  return new Set(LISTED.filter((row) => row.reads.includes(format)).map((row) => row.refusal));
 }
 
-function constraintOf(thrown: unknown): string | undefined {
-  return thrown instanceof NumberConstraintError ? thrown.constraint.toLowerCase() : undefined;
+const MIN_INT64 = -(2n ** 63n);
+const MAX_INT64 = 2n ** 63n - 1n;
+
+/** The least and the greatest integer a read holds. */
+type Range = readonly [least: bigint, greatest: bigint];
+
+/**
+ * The bound a limit's refusal of `text` carries: the end of the read's range its sign is past, or
+ * the end of decimal128's exponents. Within the longest text a grammar reads, a decimal is past the
+ * least exponent only with a negative exponent written, and past the greatest only without one.
+ */
+function limitBound(limit: NumberLimit, text: string, range: Range): bigint {
+  if (limit === 'RANGE') return text.startsWith('-') ? range[0] : range[1];
+  return /[eE]-/u.test(text) ? -6176n : 6144n;
 }
 
-/** A refusal the library answered as data, its index counted from `offset`. */
-function refusedOf(text: string, offset = 0): (answer: NumberRefusal) => CaseRefusal {
-  return (answer) =>
-    'constraint' in answer
-      ? { constraint: answer.constraint.toLowerCase() }
-      : stated(text, offset, answer);
+/** The bound a constraint's refusal carries under the case's options: a length's, or none. */
+function constraintBound(c: HubCase, constraint: string): number | undefined {
+  const option = (name: string): unknown => c.options?.[name];
+  switch (constraint) {
+    case 'MIN_LENGTH':
+      return option('min_length') as number;
+    case 'MAX_LENGTH':
+      return (option('max_length') as number | undefined) ?? 128;
+    default:
+      return undefined;
+  }
+}
+
+/** A refusal of the library as data, from what was thrown, or `undefined` where it is none. */
+function dataOf(thrown: unknown): NumberRefusal | undefined {
+  if (thrown instanceof NumberSyntaxError) return { reason: thrown.reason, index: thrown.index };
+  if (thrown instanceof NumberConstraintError) {
+    return thrown.bound === undefined
+      ? { constraint: thrown.constraint }
+      : { constraint: thrown.constraint, bound: thrown.bound };
+  }
+  if (thrown instanceof NumberLimitError) {
+    return thrown.index === undefined
+      ? { limit: thrown.limit, bound: thrown.bound }
+      : { limit: thrown.limit, bound: thrown.bound, index: thrown.index };
+  }
+  return undefined;
+}
+
+/**
+ * How the library's refusals of `text`, read from `offset`, are stated as the case states one. The
+ * README's list of limits says which refusal of the case's format is a limit: the library refuses
+ * it with its limit kind, of the limit `PORT_LIMITS` names, with the bound of `range` or of
+ * decimal128 and with the index the case states, and with no other kind. A constraint carries the
+ * bound of a length it was held to and no other. Anything else is stated as a refusal no case
+ * states, naming what is wrong, so that the case fails.
+ */
+function refusals(
+  c: HubCase,
+  text: string,
+  offset = 0,
+  range: Range = [MIN_INT64, MAX_INT64],
+): {
+  readonly syntax: (thrown: unknown) => SyntaxRefusal | undefined;
+  readonly constraint: (thrown: unknown) => string | undefined;
+  readonly refused: (answer: NumberRefusal) => CaseRefusal;
+} {
+  const listed = limitsOf(c.format);
+  const reasons = (FORMATS[c.format] ?? FORM).reasons;
+  const refused = (answer: NumberRefusal): CaseRefusal => {
+    if ('reason' in answer) {
+      return listed.has(answer.reason)
+        ? { reason: `${answer.reason} as a syntax error, which is a limit`, index: undefined }
+        : stated(text, offset, answer);
+    }
+    if ('constraint' in answer) {
+      const name = answer.constraint.toLowerCase();
+      if (listed.has(name)) return { constraint: `${name} as a constraint, which is a limit` };
+      const bound = constraintBound(c, answer.constraint);
+      return answer.bound === bound
+        ? { constraint: name }
+        : { constraint: `${name} with the bound ${String(answer.bound)}, not ${String(bound)}` };
+    }
+    const name = Object.keys(PORT_LIMITS).find(
+      (listedName) => PORT_LIMITS[listedName] === answer.limit && listed.has(listedName),
+    );
+    if (name === undefined) {
+      return { constraint: `the limit ${answer.limit}, which the README lists for no ${c.format}` };
+    }
+    const bound = limitBound(answer.limit, text, range);
+    if (answer.bound !== bound) {
+      return { constraint: `${name} with the bound ${String(answer.bound)}, not ${String(bound)}` };
+    }
+    if (name in reasons) {
+      return answer.index === undefined
+        ? { reason: name, index: undefined }
+        : stated(text, offset, { reason: name, index: answer.index });
+    }
+    return 'index' in answer ? { constraint: `${name} with an index` } : { constraint: name };
+  };
+  const ofThrown = (thrown: unknown): CaseRefusal | undefined => {
+    const data = dataOf(thrown);
+    return data === undefined ? undefined : refused(data);
+  };
+  return {
+    syntax: (thrown) => {
+      const said = ofThrown(thrown);
+      return said !== undefined && 'reason' in said ? said : undefined;
+    },
+    constraint: (thrown) => {
+      const said = ofThrown(thrown);
+      return said !== undefined && 'constraint' in said ? said.constraint : undefined;
+    },
+    refused,
+  };
 }
 
 // ── the forms a grammar reads ───────────────────────────────────────────────────────────────
@@ -357,15 +487,16 @@ function judgeForm<F>(
     name === '' ? 'refusal' : `${name.charAt(0).toLowerCase()}${name.slice(1)}Refusal`;
   const each = <T>(entry: string, ask: (made: Reads<F>) => () => T): Record<string, () => T> =>
     Object.fromEntries(grammars.map(([of, made]) => [`${of}.${entry}`, ask(made)]));
+  const said = refusals(c, text);
   return judgeRead<F, NumberRefusal>(c, {
     raising: each(`parse${name}`, (made) => () => made.parse(text)),
     optional: each(`tryParse${name}`, (made) => () => made.tryParse(text)),
     boolean: each(`is${name === '' ? 'Valid' : name}`, (made) => () => made.is(text)),
-    syntax: syntaxOf(text),
-    constraint: constraintOf,
+    syntax: said.syntax,
+    constraint: said.constraint,
     differs,
     refusal: each(refusal, (made) => () => made.refusal(text)),
-    refused: refusedOf(text),
+    refused: said.refused,
   });
 }
 
@@ -465,8 +596,8 @@ function nearest(value: Extract<ExactText, { readonly mantissa: bigint }>, forma
 /**
  * A case of a binary32 as the reader holds the port to it: the case's own, or, where the hub lists
  * this port as rounding twice, one that accepts the binary32 nearest the binary64 nearest the
- * text's exact value, or that refuses it as `RANGE` at 0 where that is an infinity and the case sets
- * `refuse_overflow`. The case's own is first held to the reader's rounding once, so that the
+ * text's exact value, or that refuses it for the constraint `refuse_overflow` where that is an
+ * infinity and the case sets `refuse_overflow`. The case's own is first held to the reader's rounding once, so that the
  * rounding twice is the reader's arithmetic, checked against the hub's, and not the port's.
  */
 function binary32Case(c: HubCase, text: string): HubCase | { readonly fault: string } {
@@ -483,7 +614,7 @@ function binary32Case(c: HubCase, text: string): HubCase | { readonly fault: str
   if (!ROUNDS_BINARY32_TWICE) return c;
   const twice = Math.fround(nearest(exact, BINARY64));
   return on(c, 'refuse_overflow') && !Number.isFinite(twice)
-    ? { ...rest, refused: { reason: 'RANGE', index: 0 } }
+    ? { ...rest, refused: { constraint: 'refuse_overflow' } }
     : { ...rest, accepted: bits32Of(twice) };
 }
 
@@ -500,10 +631,10 @@ function judgeScan(c: HubCase, text: string): string[] {
     ...judgeRead<number, NumberSyntaxRefusal>(c, {
       raising: { 'grammar.scan': () => grammar.scan(text) },
       optional: { 'grammar.tryScan': () => grammar.tryScan(text) },
-      syntax: syntaxOf(text),
+      syntax: refusals(c, text).syntax,
       differs,
       refusal: { 'grammar.scanRefusal': () => grammar.scanRefusal(text) },
-      refused: refusedOf(text),
+      refused: refusals(c, text).refused,
     }),
     ...judgeRead<number, NumberSyntaxRefusal>(c, {
       raising: { 'grammar.scan(text, from)': () => grammar.scan(buffer, from) - from },
@@ -513,10 +644,10 @@ function judgeScan(c: HubCase, text: string): string[] {
           return end === undefined ? undefined : end - from;
         },
       },
-      syntax: syntaxOf(text, from),
+      syntax: refusals(c, text, from).syntax,
       differs,
       refusal: { 'grammar.scanRefusal(text, from)': () => grammar.scanRefusal(buffer, from) },
-      refused: refusedOf(text, from),
+      refused: refusals(c, text, from).refused,
     }),
   ];
 }
@@ -531,7 +662,7 @@ interface TypedReads<V> {
 }
 
 function isOptionRefusal(thrown: unknown): boolean {
-  return thrown instanceof RangeError && !(thrown instanceof NumberConstraintError);
+  return thrown instanceof RangeError && !isNumberParserError(thrown);
 }
 
 /** A case whose options make no grammar, which every read of a text is of. */
@@ -580,16 +711,17 @@ function judgeTyped(c: HubCase): string[] {
   ): string[] => {
     const each = <T>(entry: string, ask: (made: TypedReads<V>) => T): Record<string, T> =>
       Object.fromEntries(parsers.map(([of, made]) => [`${of}.${entry}`, ask(reads(made))]));
+    const said = refusals(c, text);
     return judgeRead<V, NumberRefusal>(held, {
       raising: each(`parse${target}`, (made) => () => made.parse(text)),
       optional: each(`tryParse${target}`, (made) => () => made.tryParse(text)),
-      syntax: syntaxOf(text),
-      constraint: constraintOf,
+      syntax: said.syntax,
+      constraint: said.constraint,
       refusal: each(
         `${target.charAt(0).toLowerCase()}${target.slice(1)}Refusal`,
         (made) => () => made.refusal(text),
       ),
-      refused: refusedOf(text),
+      refused: said.refused,
       differs,
     });
   };
@@ -689,12 +821,12 @@ function judgeTyped(c: HubCase): string[] {
   }
 }
 
-/** `isHexFloat` answers of the form alone: a text a value's range or a bound refuses has it. */
+/** `isHexFloat` answers of the form alone: a text an overflow or a bound refuses has it. */
 function judgeIsHexFloat(c: HubCase, grammar: NumberGrammar, text: string): string[] {
   const refused = c.refused;
   const unformed =
     refused !== undefined &&
-    refused.reason !== 'RANGE' &&
+    refused.constraint !== 'refuse_overflow' &&
     !BOUNDS.some((bound) => bound === refused.constraint);
   const is = outcomeOf(() => grammar.isHexFloat(text));
   if ('thrown' in is) return [`grammar.isHexFloat threw ${describeThrown(is.thrown)}`];
@@ -706,8 +838,8 @@ const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 /**
  * `parseSafeInteger`, which the hub has no format for, held to what a `long` case says of it: a
  * text refused as a `long` is refused the same way, a `long` that is a safe integer is read as
- * that `number`, and one that is not is `RANGE` at 0. A text refused for its length is refused so
- * here, and a `long` that breaks another constraint is
+ * that `number`, and one that is not is past the limit `RANGE` at 0, of -(2^53 - 1) to 2^53 - 1.
+ * A text refused for its length is refused so here, and a `long` that breaks another constraint is
  * refused for it, or as `RANGE` at 0, the case not stating which side of 2^53 its value is.
  * `safeIntegerRefusal` is held to the same, and to answering what `parseSafeInteger` threw.
  */
@@ -715,8 +847,9 @@ function judgeSafeInteger(c: HubCase, parser: NumberParser, text: string): strin
   const read = outcomeOf(() => parser.parseSafeInteger(text));
   const quiet = outcomeOf(() => parser.tryParseSafeInteger(text));
   const out: string[] = [];
+  const said = refusals(c, text, 0, [-MAX_SAFE, MAX_SAFE]);
   const range = (thrown: unknown): boolean => {
-    const refusal = syntaxOf(text)(thrown);
+    const refusal = said.syntax(thrown);
     return refusal?.reason === 'RANGE' && refusal.index === 0;
   };
   let accepts = false;
@@ -733,7 +866,7 @@ function judgeSafeInteger(c: HubCase, parser: NumberParser, text: string): strin
   } else if ('value' in read) {
     out.push(`parser.parseSafeInteger accepted ${String(read.value)}, and the long is refused`);
   } else if (c.refused?.constraint !== undefined) {
-    const named = constraintOf(read.thrown) === c.refused.constraint;
+    const named = said.constraint(read.thrown) === c.refused.constraint;
     if (
       !named &&
       (LENGTHS.some((length) => length === c.refused?.constraint) || !range(read.thrown))
@@ -741,7 +874,7 @@ function judgeSafeInteger(c: HubCase, parser: NumberParser, text: string): strin
       out.push(`parser.parseSafeInteger threw ${describeThrown(read.thrown)}`);
     }
   } else {
-    const refusal = syntaxOf(text)(read.thrown);
+    const refusal = said.syntax(read.thrown);
     if (refusal?.reason !== c.refused?.reason || refusal?.index !== c.refused?.index) {
       out.push(`parser.parseSafeInteger threw ${describeThrown(read.thrown)}`);
     }
@@ -756,8 +889,13 @@ function judgeSafeInteger(c: HubCase, parser: NumberParser, text: string): strin
     out.push(`parser.safeIntegerRefusal threw ${describeThrown(answer.thrown)}`);
     return out;
   }
-  const answered = answer.value === undefined ? undefined : refusedOf(text)(answer.value);
-  const told = answer.value === undefined ? 'nothing' : JSON.stringify(answer.value);
+  const answered = answer.value === undefined ? undefined : said.refused(answer.value);
+  const told =
+    answer.value === undefined
+      ? 'nothing'
+      : JSON.stringify(answer.value, (_key, value: unknown) =>
+          typeof value === 'bigint' ? `${String(value)}n` : value,
+        );
   if (answer.value !== undefined && !Object.isFrozen(answer.value)) {
     out.push('parser.safeIntegerRefusal answered data that is not frozen');
   }
@@ -781,7 +919,7 @@ function judgeSafeInteger(c: HubCase, parser: NumberParser, text: string): strin
   // What is answered as data is what the raising read threw, whichever of the two a case admits.
   const thrown =
     'thrown' in read
-      ? (syntaxOf(text)(read.thrown) ?? { constraint: constraintOf(read.thrown) })
+      ? (said.syntax(read.thrown) ?? { constraint: said.constraint(read.thrown) })
       : undefined;
   if (JSON.stringify(answered) !== JSON.stringify(thrown)) {
     out.push(`parser.safeIntegerRefusal answered ${told}, and parseSafeInteger did otherwise`);
@@ -852,7 +990,7 @@ function judgeViolation(c: HubCase, parser: NumberParser, text: string): string[
   const format = FORMATS[c.format] ?? FORM;
   if (!asksJudgement(c, format)) return [];
   const expected = c.refused?.constraint;
-  if (expected !== undefined && RULES[c.format]?.includes(expected) === true) return [];
+  if (expected !== undefined && UNREAD[c.format]?.includes(expected) === true) return [];
   const unbounded = numberParser({
     grammar: grammarOf(withoutConstraints(c, format)),
     allowIntegralDecimals: parser.options.allowIntegralDecimals,
@@ -961,3 +1099,26 @@ const COUNTS: Counts = { run: 7223, skipped: { octets: 779 } };
 const DECLARED = { octets: 'every read takes a string, and none takes octets' };
 
 describeHubSuite(HUB, FORMATS, judge, COUNTS, {}, DECLARED);
+
+describe("the hub's README", () => {
+  // Where the hub is not found, describeHubSuite skips its cases or fails, as the setting says.
+  it.skipIf('missing' in hubCases(HUB))("lists as limits this port's limits, and no other", () => {
+    if ('fault' in LISTED) throw new Error(`README.md ${LISTED.fault}`);
+    expect(LISTED).toEqual([
+      { refusal: 'exponent', reads: ['decimal'] },
+      { refusal: 'RANGE', reads: ['int64'] },
+    ]);
+    expect(LISTED.map((row) => row.refusal).sort()).toEqual(Object.keys(PORT_LIMITS).sort());
+    // Each is a reason or a constraint that a case of each format it reads may state.
+    for (const { refusal, reads } of LISTED) {
+      for (const format of reads) {
+        const stated = FORMATS[format];
+        expect(stated, format).toBeDefined();
+        expect(
+          refusal in (stated?.reasons ?? {}) || stated?.constraints.includes(refusal) === true,
+          `${refusal} of ${format}`,
+        ).toBe(true);
+      }
+    }
+  });
+});

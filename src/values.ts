@@ -130,19 +130,20 @@ export function heldDecimal(form: IntegerForm | FloatForm): Decimal {
     throw new RangeError(`the form has more than ${String(LONGEST)} digits`);
   }
   const value = decimalWithinDecimal128(form, digits, exponent);
-  if (value === undefined) {
+  if (typeof value === 'bigint') {
     throw new RangeError(OUTSIDE_DECIMAL128);
   }
   return value;
 }
 
 /**
- * The decimal a form is, or `undefined` where it is not zero and the power of ten of its leading
- * digit is outside {@link LEAST_EXPONENT} to {@link GREATEST_EXPONENT}. It is judged on the digits
- * and the exponent, before an integer is made of them, so an exponent of any length costs nothing.
- * A zero keeps no power of ten above 0 and none below {@link LEAST_EXPONENT}.
+ * The decimal a form is, or, where it is not zero and the power of ten of its leading digit is
+ * outside {@link LEAST_EXPONENT} to {@link GREATEST_EXPONENT}, the end it is past, as a `bigint`.
+ * It is judged on the digits and the exponent, before an integer is made of them, so an exponent of
+ * any length costs nothing. A zero keeps no power of ten above 0 and none below
+ * {@link LEAST_EXPONENT}.
  */
-export function decimalWithin(form: IntegerForm | FloatForm): Decimal | undefined {
+export function decimalWithin(form: IntegerForm | FloatForm): Decimal | bigint {
   const { digits, exponent } = decimalDigits(form);
   return decimalWithinDecimal128(form, digits, exponent);
 }
@@ -163,7 +164,7 @@ function decimalWithinDecimal128(
   form: IntegerForm | FloatForm,
   digits: string,
   exponent: bigint,
-): Decimal | undefined {
+): Decimal | bigint {
   let first = 0;
   while (first < digits.length && digits.charCodeAt(first) === ZERO) {
     first += 1;
@@ -176,8 +177,11 @@ function decimalWithinDecimal128(
     power = power > 0n ? 0n : power < LEAST ? LEAST : power;
   } else {
     const leading = BigInt(count - 1) + exponent;
-    if (leading < LEAST || leading > GREATEST) {
-      return undefined;
+    if (leading < LEAST) {
+      return LEAST;
+    }
+    if (leading > GREATEST) {
+      return GREATEST;
     }
   }
   const magnitude = BigInt(digits);
