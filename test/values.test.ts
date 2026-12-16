@@ -179,6 +179,18 @@ describe('numberFormToDecimal', () => {
     }
   });
 
+  // No digit the form does not hold is counted: a fraction with no integer part has no 0 before it.
+  it('counts the digits of a fraction with no integer part as they are held', () => {
+    const fraction = (fractionDigits: string): FloatForm => ({ kind: 'FLOAT', fractionDigits });
+    expect(numberFormToDecimal(fraction('9'.repeat(1024)))).toStrictEqual({
+      unscaled: 10n ** 1024n - 1n,
+      exponent: -1024,
+    });
+    expect(() => numberFormToDecimal(fraction('9'.repeat(1025)))).toThrow(
+      new RangeError('the form has more than 1024 digits'),
+    );
+  });
+
   it('refuses a form that is no float', () => {
     expect(() => numberFormToDecimal(form('15') as FloatForm)).toThrow(TypeError);
     expect(() => numberFormToDecimal(form('.nan') as FloatForm)).toThrow(TypeError);
