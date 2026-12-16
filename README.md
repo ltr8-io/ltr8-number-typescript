@@ -207,8 +207,9 @@ is the text's code points, a lone surrogate counting one, the same in every lang
 number that is its characters. It bounds the work a text costs and not the value, which `max` does.
 
 An exponent makes a long number of a short text, which is why an exact integer is held to
-`maxLength` on its digits too. The message then says `the text is a number of more digits than maxLength, 128`.
-A read of a float rounds, and reads `1e200` and `1e-200`.
+`maxLength` on its digits too. The message then says
+`the text is a number of more digits than maxLength, 128`. A read of a float rounds, and reads
+`1e200` and `1e-200`.
 
 An exact decimal is held to IEEE 754 decimal128's exponents instead: the power of ten of its leading
 digit lies from -6,176 to 6,144, subnormals included, so `1e6144`, `9.99e6144` and `1e-6176` are

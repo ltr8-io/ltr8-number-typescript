@@ -74,10 +74,10 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  *
  * **A float** is the nearest, ties to the even one. Past the greatest that is an infinity: `1e999`
  * reads as `Infinity` and `1e40`, as a binary32, the same. With `refuseOverflow` each is refused
- * for the constraint `REFUSE_OVERFLOW` instead. Below the least it is a zero, which nothing refuses: `1e-400` reads as `0` and
- * `-1e-400` as `-0`. A special value is no overflow, and reads as what it says with the option or
- * without. No `number` is a hexadecimal float, under any switch, so `parseNumber` and
- * `parseBinary32` refuse `0x1p0`.
+ * for the constraint `REFUSE_OVERFLOW` instead. Below the least it is a zero, which nothing
+ * refuses: `1e-400` reads as `0` and `-1e-400` as `-0`. A special value is no overflow, and reads
+ * as what it says with the option or without. No `number` is a hexadecimal float, under any switch,
+ * so `parseNumber` and `parseBinary32` refuse `0x1p0`.
  *
  * A binary32 is rounded twice, to the nearest binary64 and that to the nearest binary32 by
  * `Math.fround`, the host's one conversion to it. A text just beside the point halfway between two
