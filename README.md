@@ -235,8 +235,9 @@ npm run smoke            # packs, installs into a throwaway project, imports it 
 
 ## Issues and contributions
 
-Every port of the project answers the same questions, and the same version number means the same
-answers in each, but for the
+Every port of the project answers the same questions. The ports agree on `MAJOR.MINOR`, and the
+patch is each port's own: every port at one `MAJOR.MINOR` has the same surface and gives the same
+answers, but for the
 [differences the hub lists](https://github.com/ltr8-io/ltr8-number/blob/main/docs/differences.md).
 
 A problem with this library, or with the project, is reported at the hub's

@@ -36,9 +36,14 @@ Five rules are the project's:
   `Refs ltr8-io/ltr8-number#N` and never close: an issue that names ports is closed at the hub, when
   its fix is released in every port it names. No issue is opened here, and no pull request is
   taken from outside the project (`CONTRIBUTING.md`): a change is made in every port at once.
-- **The version is the project's.** `X.Y.Z` means the same answers in every port, but for the
-  differences `docs/differences.md` lists, and a release is cut in every port together. A
-  prerelease is this port's own, `1.0.0-rc.0`, and claims no alignment.
+- **The ports agree on `MAJOR.MINOR`, and the patch is this port's own.** Every port at one
+  `MAJOR.MINOR` has the same surface and gives the same answers, but for the differences
+  `docs/differences.md` lists. A minor or major version changes what a caller sees, and is released
+  in every port together, on the owner's word; a port with nothing to change still releases the
+  number. A patch is this port's alone: a fix to a defect against the suite, to the cost or to the
+  build, or what npm alone needs for the packaging, that breaks no dependent. It changes no surface
+  and no answer the suite asks for, and moves no other port's number. A prerelease is this port's
+  own, `1.0.0-rc.0`, and claims no alignment.
 
 The library was written in the TSON implementation for TypeScript,
 `litterat/ltr8-io-tson-typescript`, and imported here with its tests; the commit that brought it
@@ -143,8 +148,9 @@ A release waits for the owner's word for that version, and it is the one thing h
 goes to npm, and once published a version is permanent. No npm token is stored anywhere.
 `.github/workflows/release.yml` stages a version and nothing more, and staging publishes nothing.
 
-The version released is the project's: every port releases it, each by its own steps, under the
-rules of the hub's `docs/releasing.md`.
+A minor or major version is the project's: every port releases it together, each by its own steps,
+under the rules of the hub's `docs/releasing.md`. A patch is this port's own, and is released here
+alone.
 
 1. A pull request sets the version to the release, in `package.json` and `package-lock.json`
    alike (`npm version <version> --no-git-tag-version`), and its merge commit on `main` is tagged
