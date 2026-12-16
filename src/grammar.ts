@@ -58,27 +58,27 @@ export interface NumberGrammarOptions {
  * neither of which `parse` reads. Nor does it read a hexadecimal float, which has no form:
  * `isHexFloat` answers whether a text is one.
  *
- * Each form has four entry points, which read the whole text or nothing: a text the grammar does not
- * match in full is refused, never read as the number it begins with. `scan`, `tryScan` and
+ * Each form has four entry points, which read the whole text or nothing: a text the grammar does
+ * not match in full is refused, never read as the number it begins with. `scan`, `tryScan` and
  * `scanRefusal` alone read a `number` out of a larger text.
  *
  * - `parse...` answers the form. It throws a {@link NumberConstraintError} whose constraint is
- *   `MIN_LENGTH` or `MAX_LENGTH`, and whose `bound` is the `minLength` or `maxLength`, for a text of
- *   a length the options do not admit, judged before any character is read, so whether or not the
- *   text is of the form. Any other it refuses with a {@link NumberSyntaxError} whose reason is
- *   `CHARACTER` or `END` and whose index is the first character no text of the form continues
- *   with. It throws a `TypeError` for an argument that is not a string. A grammar refuses for no
- *   limit: a `NumberLimitError` is a parser's.
+ *   `MIN_LENGTH` or `MAX_LENGTH`, and whose `bound` is the `minLength` or `maxLength`, for a text
+ *   of a length the options do not admit, judged before any character is read, so whether or not
+ *   the text is of the form. Any other it refuses with a {@link NumberSyntaxError} whose reason is
+ *   `CHARACTER` or `END` and whose index is the first character no text of the form continues with.
+ *   It throws a `TypeError` for an argument that is not a string. A grammar refuses for no limit: a
+ *   `NumberLimitError` is a parser's.
  * - `tryParse...` answers the form, or `undefined`. It throws nothing: an argument that is not a
  *   string is refused as any other.
  * - `is...` answers whether the text is of the form, and throws nothing.
  * - `...Refusal` answers why and where its `parse...` would refuse the text, as data and without an
  *   error made: the constraint and the bound the {@link NumberConstraintError} states, or the
  *   reason and the index the {@link NumberSyntaxError} does, frozen, or `undefined` where the
- *   `parse...` would answer a form. `'constraint' in refusal` tells a text of a length not admitted, which may be
- *   of the form, from one that is not. No form is made. It is named as its `parse...` is, less the
- *   `parse`: `refusal` beside `parse`, `rationalRefusal` beside `parseRational`. It throws a
- *   `TypeError` for an argument that is not a string.
+ *   `parse...` would answer a form. `'constraint' in refusal` tells a text of a length not
+ *   admitted, which may be of the form, from one that is not. No form is made. It is named as its
+ *   `parse...` is, less the `parse`: `refusal` beside `parse`, `rationalRefusal` beside
+ *   `parseRational`. It throws a `TypeError` for an argument that is not a string.
  *
  * A scan holds no length: it makes nothing, and its answer is where the number ends. It tells
  * whether a text past `maxLength` has a number's form: `tryScan(text) === text.length`.
