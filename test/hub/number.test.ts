@@ -955,7 +955,7 @@ function judge(c: HubCase): string[] {
 }
 
 /** What the suite comes to at the pinned commit. It changes with the pin. */
-const COUNTS: Counts = { run: 7213, skipped: { octets: 779 } };
+const COUNTS: Counts = { run: 7223, skipped: { octets: 779 } };
 
 /** The capabilities this port lacks, as the hub's `docs/differences.md` lists them. */
 const DECLARED = { octets: 'every read takes a string, and none takes octets' };
