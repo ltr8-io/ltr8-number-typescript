@@ -218,8 +218,9 @@ is always read, its places after the point clamped at 6,176: `0e-9999` is 0 and 
 length and a value's size are two bounds. A decimal holds `1e1024` as 1 and 1,024, cheaply, where an
 integer is written out whole, so `decimalText` of a decimal read is as long as its value is large or
 small, to 6,177 digits. A form keeps its exponent as it is written, and `numberFormToDecimal` and
-`complexFormToComplex` hold it as `parseDecimal` does, and its digits to the 1,024 of the longest
-text, throwing a `RangeError` past either.
+`complexFormToComplex` hold it as `parseDecimal` does, throwing the `NumberLimitError` of
+`EXPONENT` it refuses with, its bound and all; and they hold its digits to the 1,024 of the longest
+text, throwing a plain `RangeError` past that, since no text has more.
 
 A text past `maxLength` is refused before any of it is read as a number, so it may be one or not. It
 is refused for the constraint `MAX_LENGTH`: a `NumberConstraintError`, whose message says `the text

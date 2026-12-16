@@ -21,8 +21,9 @@ What breaks, for a caller of `main`, since nothing is released (ltr8-io/ltr8-num
   ten is from -6,176 to 6,144, `1e1024` and `1e-6176` among them, and refuses one past either for
   the limit `EXPONENT`, below, judged after the length and before the bounds; `1e6145` was
   `MAX_LENGTH`. A zero is always read, its exponent clamped at -6,176, so `0e-9999` is 0 and -6,176.
-  `numberFormToDecimal` and `complexFormToComplex` hold a form the same way, and its digits to
-  1,024. `MAX_LENGTH` with `'DIGITS'` is an integer's alone.
+  `numberFormToDecimal` and `complexFormToComplex` hold a form the same way, throwing the
+  `NumberLimitError` of `EXPONENT` with its bound, and its digits to 1,024, throwing a plain
+  `RangeError` past them. `MAX_LENGTH` with `'DIGITS'` is an integer's alone.
 - A limit is a kind of refusal of its own, beside syntax and a constraint, by the rule of
   ltr8-io-standards `docs/limits.md`: a value past a bound of the read that no option moves. It is
   thrown as the new `NumberLimitError`, a `RangeError`, with `limit`, `'EXPONENT'` or `'RANGE'`,

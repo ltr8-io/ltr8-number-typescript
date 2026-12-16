@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { complexFormToComplex, type ComplexForm } from '../src/index.js';
+import { complexFormToComplex, NumberLimitError, type ComplexForm } from '../src/index.js';
 import { ALL_ON } from './grammars.js';
 
 /**
@@ -63,11 +63,21 @@ describe('complexFormToComplex', () => {
       unscaled: 0n,
       exponent: -6176,
     });
-    const outside = new RangeError(
-      "the value's exponent is outside decimal128's range, -6176 to 6144",
-    );
-    for (const text of ['1e6145i', '2-1e6145i', '1e-6177+2i', '1e9007199254740992i']) {
-      expect(() => complexFormToComplex(form(text)), text).toThrow(outside);
+    for (const [text, bound] of [
+      ['1e6145i', 6144n],
+      ['2-1e6145i', 6144n],
+      ['1e-6177+2i', -6176n],
+      ['1e9007199254740992i', 6144n],
+    ] as const) {
+      let thrown: unknown;
+      try {
+        complexFormToComplex(form(text));
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown, text).toBeInstanceOf(NumberLimitError);
+      expect(thrown, text).toMatchObject({ limit: 'EXPONENT', bound });
+      expect('index' in (thrown as NumberLimitError), text).toBe(false);
     }
     const digits = '9'.repeat(1024);
     const imaginary = { unscaled: 10n ** 1024n - 1n, exponent: 0 };

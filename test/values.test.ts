@@ -9,6 +9,7 @@ import {
   type FloatForm,
   type IntegerForm,
   type NumberForm,
+  NumberLimitError,
 } from '../src/index.js';
 import { ALL_ON, seeded } from './grammars.js';
 
@@ -162,10 +163,16 @@ describe('numberFormToDecimal', () => {
     '1.5e-6177',
     '1e9007199254740993',
     '1e-99999999999999999999',
-  ])("refuses %s, its exponent outside decimal128's", (text) => {
-    expect(() => numberFormToDecimal(float(text))).toThrow(
-      new RangeError("the value's exponent is outside decimal128's range, -6176 to 6144"),
-    );
+  ])("refuses %s, its exponent outside decimal128's, as the limit EXPONENT", (text) => {
+    const bound = text.includes('e-') ? -6176n : 6144n;
+    expect(() => numberFormToDecimal(float(text))).toThrow(NumberLimitError);
+    expect(() => numberFormToDecimal(float(text))).toThrow(new NumberLimitError('EXPONENT', bound));
+    try {
+      numberFormToDecimal(float(text));
+    } catch (error) {
+      expect(error).toMatchObject({ limit: 'EXPONENT', bound });
+      expect('index' in (error as NumberLimitError)).toBe(false);
+    }
   });
 
   // A form's digits are held to the most a text of a grammar has, its leading zeros among them.

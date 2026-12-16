@@ -1,4 +1,5 @@
-import { GREATEST_EXPONENT, LEAST_EXPONENT, OUTSIDE_DECIMAL128, type Decimal } from './decimal.js';
+import { GREATEST_EXPONENT, LEAST_EXPONENT, type Decimal } from './decimal.js';
+import { NumberLimitError } from './errors.js';
 import { written, writtenOf, type Binary, type Written } from './exact.js';
 import type {
   BasedIntegerForm,
@@ -106,11 +107,13 @@ export function numberFormToBigInt(form: IntegerForm | BasedIntegerForm): bigint
  * below decimal128's least, so `0e-9999` is 0 and -6,176.
  *
  * @throws TypeError if `form` is not a float form
- * @throws RangeError if the form has more than 1,024 digits, or the decimal is not zero and the
- *   power of ten of its leading digit is outside IEEE 754 decimal128's, -6,176 to 6,144, as that
- *   of `1e6145` and of `1e-6177` is. A form does not say what grammar read it, so its digits are
- *   held to the most a grammar's text has, and its exponent as `parseDecimal` holds it. Also if
- *   its digits are not decimal digits, which no form the grammar gives is.
+ * @throws NumberLimitError of `EXPONENT` if the decimal is not zero and the power of ten of its
+ *   leading digit is outside IEEE 754 decimal128's, -6,176 to 6,144, as that of `1e6145` and of
+ *   `1e-6177` is, with the end it is past as its `bound` and no index, as `parseDecimal` refuses
+ *   it.
+ * @throws RangeError if the form has more than 1,024 digits: a form does not say what grammar read
+ *   it, so its digits are held to the most a grammar's text has, and no text has more. Also if its
+ *   digits are not decimal digits, which no form the grammar gives is.
  */
 export function numberFormToDecimal(form: FloatForm): Decimal {
   const kind: string = form.kind;
@@ -121,8 +124,8 @@ export function numberFormToDecimal(form: FloatForm): Decimal {
 }
 
 /**
- * The decimal a form is, or a `RangeError` where it has more digits than any text may, or an
- * exponent outside decimal128's.
+ * The decimal a form is, or a `RangeError` where it has more digits than any text may, or a
+ * {@link NumberLimitError} of `EXPONENT` where its exponent is outside decimal128's.
  */
 export function heldDecimal(form: IntegerForm | FloatForm): Decimal {
   const { digits, exponent } = decimalDigits(form);
@@ -131,7 +134,7 @@ export function heldDecimal(form: IntegerForm | FloatForm): Decimal {
   }
   const value = decimalWithinDecimal128(form, digits, exponent);
   if (typeof value === 'bigint') {
-    throw new RangeError(OUTSIDE_DECIMAL128);
+    throw new NumberLimitError('EXPONENT', value);
   }
   return value;
 }
