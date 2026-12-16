@@ -66,6 +66,13 @@ const INTEGER = { ...SYNTAX, DECIMAL: true, SPECIAL_VALUE: true };
 const RANGED = { ...INTEGER, RANGE: true };
 
 const LENGTHS = ['min_length', 'max_length'] as const;
+
+/**
+ * The rules the hub's README lists for a format: constraints its parser holds every value to, which
+ * no option sets. Every read of the format holds one, so no read gives a value that breaks it, and
+ * the judgement of a value is not asked of a case refused for one.
+ */
+const RULES: Readonly<Record<string, readonly string[]>> = { decimal: ['exponent'] };
 const SCAN: Format = {
   options: [...SWITCHES, ...LENGTHS],
   reasons: SYNTAX,
@@ -74,12 +81,16 @@ const SCAN: Format = {
 };
 const FORM: Format = { ...SCAN, constraints: LENGTHS, textConstraints: LENGTHS };
 
-function typed(option: string | undefined, reasons: Format['reasons']): Format {
+function typed(
+  option: string | undefined,
+  reasons: Format['reasons'],
+  limits: readonly string[] = [],
+): Format {
   return {
     ...FORM,
     options: [...FORM.options, ...BOUNDS, ...(option === undefined ? [] : [option])],
     reasons,
-    constraints: [...LENGTHS, ...BOUNDS],
+    constraints: [...LENGTHS, ...limits, ...BOUNDS],
   };
 }
 
@@ -94,7 +105,8 @@ const FORMATS: Readonly<Record<string, Format>> = {
   int64: typed('allow_integral_decimals', RANGED),
   // An integer of any size is one, and is held to the length alone.
   integer: typed('allow_integral_decimals', INTEGER),
-  decimal: typed(undefined, { ...SYNTAX, SPECIAL_VALUE: true }),
+  // A decimal's exponent is held to decimal128's, a rule of the format that no option sets.
+  decimal: typed(undefined, { ...SYNTAX, SPECIAL_VALUE: true }, RULES.decimal),
   binary64: FLOAT,
   binary32: FLOAT,
   'hex-float': FLOAT,
@@ -840,6 +852,7 @@ function judgeViolation(c: HubCase, parser: NumberParser, text: string): string[
   const format = FORMATS[c.format] ?? FORM;
   if (!asksJudgement(c, format)) return [];
   const expected = c.refused?.constraint;
+  if (expected !== undefined && RULES[c.format]?.includes(expected) === true) return [];
   const unbounded = numberParser({
     grammar: grammarOf(withoutConstraints(c, format)),
     allowIntegralDecimals: parser.options.allowIntegralDecimals,
@@ -942,7 +955,7 @@ function judge(c: HubCase): string[] {
 }
 
 /** What the suite comes to at the pinned commit. It changes with the pin. */
-const COUNTS: Counts = { run: 7126, skipped: { octets: 779 } };
+const COUNTS: Counts = { run: 7213, skipped: { octets: 779 } };
 
 /** The capabilities this port lacks, as the hub's `docs/differences.md` lists them. */
 const DECLARED = { octets: 'every read takes a string, and none takes octets' };

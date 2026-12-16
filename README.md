@@ -118,8 +118,8 @@ library is for. Both are rare in data interchange, and call for handling of the 
 of the languages that the library is written in has a stable built-in type for either.
 
 In place of them, the form of a number holds its text whole, whatever its exponent. Its exact
-decimal does not cover the range: it has at most 1,024 digits written out, where a binary128 goes to
-about 1.19e4932.
+decimal covers a binary128's range, which goes to about 1.19e4932, and not a binary256's: its
+exponent is held to decimal128's (below).
 
 ## What it refuses
 
@@ -160,11 +160,10 @@ if (refusal !== undefined && 'reason' in refusal) {
 
 ### How long a text may be
 
-| What is read                                                                  | Default | At most | Counted in                                                                                                              |
-| ----------------------------------------------------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
-| A number, rational, complex number or hexadecimal float                       | 128     | 1,024   | Code points of the text, every sign, point, separator and letter among them                                             |
-| An integer read from a decimal, by `parseBigInt` with `allowIntegralDecimals` | 128     | 1,024   | Code points of the text, and then digits of the integer, those an exponent adds among them: `1e128` has 129             |
-| A decimal, by `parseDecimal`                                                  | 128     | 1,024   | Code points of the text, and then digits of the decimal written out with no exponent: `1e128` has 129, and `1e-128` too |
+| What is read                                                                  | Default | At most | Counted in                                                                                                  |
+| ----------------------------------------------------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| A number, rational, complex number or hexadecimal float                       | 128     | 1,024   | Code points of the text, every sign, point, separator and letter among them                                 |
+| An integer read from a decimal, by `parseBigInt` with `allowIntegralDecimals` | 128     | 1,024   | Code points of the text, and then digits of the integer, those an exponent adds among them: `1e128` has 129 |
 
 Both limits are this library's and no standard's. Every integer of 256 bits fits the default, in
 decimal or hexadecimal, with a separator every three digits, and a grammar takes a longer one, up to
@@ -180,12 +179,19 @@ A longer number is for a reader of its own, and `maxLength` takes no word for no
 is the text's code points, a lone surrogate counting one, the same in every language, and for every
 number that is its characters. It bounds the work a text costs and not the value, which `max` does.
 
-An exponent makes a long number of a short text, which is why an exact integer and an exact decimal
-are held to the limit on their digits too. The message then says `the text is a number of more
-digits than maxLength, 128`. So `decimalText` writes a decimal read from `1e127` in 128 digits, and
-none read from an exponent in more. A read of a float rounds, and reads `1e200` and `1e-200`. A form
-keeps its exponent as it is written, and `numberFormToDecimal` and `complexFormToComplex` throw a
-`RangeError` for a decimal of more than 1,024 digits.
+An exponent makes a long number of a short text, which is why an exact integer is held to the limit
+on its digits too. The message then says `the text is a number of more digits than maxLength, 128`.
+A read of a float rounds, and reads `1e200` and `1e-200`.
+
+An exact decimal is held to IEEE 754 decimal128's exponents instead: the power of ten of its leading
+digit lies from -6,176 to 6,144, subnormals included, so `1e6144`, `9.99e6144` and `1e-6176` are
+read, and `1e6145` and `1e-6177` refused for the constraint `EXPONENT`, which no option sets. A zero
+is always read, its places after the point clamped at 6,176: `0e-9999` is 0 and -6,176. A literal's
+length and a value's size are two bounds. A decimal holds `1e1024` as 1 and 1,024, cheaply, where an
+integer is written out whole, so `decimalText` of a decimal read is as long as its value is large or
+small, to 6,177 digits. A form keeps its exponent as it is written, and `numberFormToDecimal` and
+`complexFormToComplex` hold it as `parseDecimal` does, and its digits to the 1,024 of the longest
+text, throwing a `RangeError` past either.
 
 A text past the limit is refused before any of it is read as a number, so it may be one or not. It
 is refused for the constraint `MAX_LENGTH`: a `NumberConstraintError`, whose message says `the text

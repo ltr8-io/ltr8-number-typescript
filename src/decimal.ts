@@ -1,6 +1,19 @@
 import { compareExact, exactOf } from './exact.js';
 
 /**
+ * The least and the greatest power of ten of a non-zero decimal's leading digit that a decimal
+ * read takes: IEEE 754 decimal128's, its subnormals among them, so that every finite decimal128
+ * is read. A zero is read whatever its exponent.
+ */
+export const LEAST_EXPONENT = -6176;
+export const GREATEST_EXPONENT = 6144;
+
+/** What a decimal outside {@link LEAST_EXPONENT} to {@link GREATEST_EXPONENT} is refused with. */
+export const OUTSIDE_DECIMAL128 =
+  `the value's exponent is outside decimal128's range, ` +
+  `${String(LEAST_EXPONENT)} to ${String(GREATEST_EXPONENT)}`;
+
+/**
  * An exact decimal number: `unscaled` times ten to the power `exponent`. Any number written in
  * decimal digits is one exactly, whatever its length, which a `number` is not: a `number` holds
  * neither `0.1` nor an integer past 2^53 exactly.

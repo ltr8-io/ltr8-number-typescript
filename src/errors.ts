@@ -1,3 +1,4 @@
+import { OUTSIDE_DECIMAL128 } from './decimal.js';
 import { brokenLengthText, type LengthConstraint } from './length.js';
 
 /**
@@ -25,13 +26,17 @@ import { brokenLengthText, type LengthConstraint } from './length.js';
 export type NumberSyntaxReason = 'CHARACTER' | 'END' | 'DECIMAL' | 'SPECIAL_VALUE' | 'RANGE';
 
 /**
- * The option of a grammar or of a parser that refused a text or the value it writes, in the order
- * they are judged: the length, then the lower bound, then the upper, then the step.
+ * The option of a grammar or of a parser, or the limit of a read, that refused a text or the value
+ * it writes, in the order they are judged: the length, then a decimal's exponent, then the lower
+ * bound, then the upper, then the step.
  *
  * - `MIN_LENGTH`: the text is shorter than the grammar's `minLength`, whatever it holds.
  * - `MAX_LENGTH`: the text is longer than the grammar's `maxLength`, whatever it holds; or, of
- *   `parseDecimal`, and of `parseBigInt` with `allowIntegralDecimals`, the value has more digits
- *   than that when it is written out with no exponent, as `1e128` has.
+ *   `parseBigInt` with `allowIntegralDecimals`, the integer has more digits than that when it is
+ *   written out with no exponent, as `1e128` has.
+ * - `EXPONENT`: of `parseDecimal`, the value is not zero and the power of ten of its leading digit
+ *   is outside IEEE 754 decimal128's, subnormals included: -6,176 to 6,144, so `1e6145` and
+ *   `1e-6177` are refused. It is a limit of the library, which no option sets or changes.
  * - `MIN`: the value is less than `min`.
  * - `EXCLUSIVE_MIN`: the value is not greater than `exclusiveMin`.
  * - `MAX`: the value is greater than `max`.
@@ -42,7 +47,7 @@ export type NumberSyntaxReason = 'CHARACTER' | 'END' | 'DECIMAL' | 'SPECIAL_VALU
  * a caller that matches every constraint keeps a default case.
  */
 export type NumberConstraint =
-  LengthConstraint | 'MIN' | 'EXCLUSIVE_MIN' | 'MAX' | 'EXCLUSIVE_MAX' | 'MULTIPLE_OF';
+  LengthConstraint | 'EXPONENT' | 'MIN' | 'EXCLUSIVE_MIN' | 'MAX' | 'EXCLUSIVE_MAX' | 'MULTIPLE_OF';
 
 /**
  * Why and where a text is refused as a number, as data: what a grammar's or a parser's
@@ -121,7 +126,7 @@ export class NumberConstraintError extends RangeError {
 
   /**
    * `limit` is the value of an option on a length, which the message states. `counted` says what
-   * `MAX_LENGTH` counted: the text's code points, or the digits of the value written out.
+   * `MAX_LENGTH` counted: the text's code points, or the digits of an integer written out.
    */
   constructor(
     constraint: NumberConstraint,
@@ -142,6 +147,8 @@ function broken(
     case 'MIN_LENGTH':
     case 'MAX_LENGTH':
       return brokenLengthText(constraint, limit, counted);
+    case 'EXPONENT':
+      return OUTSIDE_DECIMAL128;
     case 'MIN':
       return 'the value is less than min';
     case 'EXCLUSIVE_MIN':

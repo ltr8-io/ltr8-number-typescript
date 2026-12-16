@@ -488,8 +488,13 @@ describe('parseDecimal', () => {
     expect(ALL_ON.parseDecimal('.5')).toStrictEqual({ unscaled: 5n, exponent: -1 });
     expect(ALL_ON.parseDecimal('-0.0')).toStrictEqual({ unscaled: 0n, exponent: -1 });
     expect(ALL_ON.parseDecimal('-12')).toStrictEqual({ unscaled: -12n, exponent: 0 });
-    for (const text of ['1e1024', '1e-1024', '0e-1024', '1e2147483649', '-0.0e-999999999999999']) {
-      expect(ALL_ON.decimalRefusal(text), text).toStrictEqual({ constraint: 'MAX_LENGTH' });
+    expect(ALL_ON.parseDecimal('1e1024')).toStrictEqual({ unscaled: 1n, exponent: 1024 });
+    expect(ALL_ON.parseDecimal('-0.0e-999999999999999')).toStrictEqual({
+      unscaled: 0n,
+      exponent: -6176,
+    });
+    for (const text of ['1e6145', '1e-6177', '1e2147483649', '-1e-999999999999999']) {
+      expect(ALL_ON.decimalRefusal(text), text).toStrictEqual({ constraint: 'EXPONENT' });
     }
     expect(ALL_ON.parseDecimal('123_456_789_012_345_678_901_234_567_890')).toStrictEqual({
       unscaled: 123456789012345678901234567890n,

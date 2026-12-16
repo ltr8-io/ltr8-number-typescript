@@ -206,9 +206,12 @@ Each is easy to break silently; the test that holds it is named.
   texts, and `maxLength` is 1 to 1,024, 128 by default. A text is counted by ltr8-unicode-units'
   bounds, no further than the answer needs, so a long text costs what the limit does. `README.md`
   states the figures (`length.test.ts`).
-- **A short text makes no long number**: `parseDecimal`, and `parseBigInt` of a decimal, hold
-  `maxLength` on the digits of the value written out too, before it is made. A form, which does not
-  say what limit it was read under, is held to 1,024 (`length.test.ts`).
+- **A short text makes no long number**: `parseBigInt` of a decimal holds `maxLength` on the digits
+  of the integer written out too, before it is made. `parseDecimal` holds the power of ten of the
+  value's leading digit to decimal128's, -6,176 to 6,144, judged from the digits and the exponent
+  before the value is made, and refuses past it for `EXPONENT`; a zero is always read, its exponent
+  clamped at -6,176 (ltr8-io/ltr8-number#50). A form, which does not say what grammar read it, is
+  held to the same exponents and to 1,024 digits (`length.test.ts`, `values.test.ts`).
 - **Equal values read equal, and a form keeps what was written** (`grammar.test.ts`,
   `values.test.ts`).
 - **A bound and a step judge the exact value of the text**, never the float it rounds to, so the
