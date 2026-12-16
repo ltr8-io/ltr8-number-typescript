@@ -60,9 +60,10 @@ export type NumberConstraint =
  * The limit of a read that refused the value a text writes: a bound of the target, which no option
  * sets or moves. A value past one is stored another way, or read by another read.
  *
- * - `EXPONENT`: of `parseDecimal`, the value is not zero and the power of ten of its leading digit
- *   is outside IEEE 754 decimal128's, subnormals included: -6,176 to 6,144, so `1e6145` and
- *   `1e-6177` are refused. The bound is the end it is past, -6176 or 6144, and there is no index.
+ * - `EXPONENT`: of `parseDecimal`, and of `numberFormToDecimal` and `complexFormToComplex`, the
+ *   value is not zero and the power of ten of its leading digit is outside IEEE 754 decimal128's,
+ *   subnormals included: -6,176 to 6,144, so `1e6145` and `1e-6177` are refused. The bound is the
+ *   end it is past, -6176 or 6144, and there is no index.
  * - `RANGE`: an integer past what the target holds: -2^63 to 2^63 - 1 of `parseInt64`, and
  *   -(2^53 - 1) to 2^53 - 1 of `parseSafeInteger`. The bound is the end it is past, by its sign,
  *   and the index is 0, the first character of the number.
@@ -200,12 +201,13 @@ export class NumberConstraintError extends RangeError {
 }
 
 /**
- * Thrown by a `parse...` of a parser when the value a text writes is past a limit of the read,
- * one no option sets or moves: a different class from {@link NumberConstraintError}, so that a
- * value the caller's options decline and one the read cannot hold are told apart. {@link limit}
- * names it, {@link bound} is the end of it the value is past, and {@link index} is where, where it
- * names a place. The message is for reading and may change. It states the limit and its bound, and
- * holds nothing of the text or of the value it writes, as a {@link NumberSyntaxError}'s does.
+ * Thrown by a `parse...` of a parser, or by `numberFormToDecimal` and `complexFormToComplex`, when
+ * the value a text or a form writes is past a limit of the read, one no option sets or moves: a
+ * different class from {@link NumberConstraintError}, so that a value the caller's options decline
+ * and one the read cannot hold are told apart. {@link limit} names it, {@link bound} is the end of
+ * it the value is past, and {@link index} is where, where it names a place. The message is for
+ * reading and may change. It states the limit and its bound, and holds nothing of the text or of
+ * the value it writes, as a {@link NumberSyntaxError}'s does.
  */
 export class NumberLimitError extends RangeError {
   override readonly name = 'NumberLimitError';

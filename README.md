@@ -153,10 +153,10 @@ index: `MIN_LENGTH` or `MAX_LENGTH` of a text whose length the grammar does not 
 A `NumberLimitError` has the `limit`, its `bound`, a `bigint`, the end of the limit the value is
 past, and the `index` where the limit names one:
 
-| `limit`    | Of                               | `bound`                                                                                                         | `index`                |
-| ---------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `RANGE`    | `parseInt64`, `parseSafeInteger` | by the value's sign, the least or the greatest the target holds: -2^63 or 2^63 - 1, and -(2^53 - 1) or 2^53 - 1 | 0, the first character |
-| `EXPONENT` | `parseDecimal`                   | -6,176 or 6,144, the end of decimal128's exponents that the power of ten of the leading digit is past           | none                   |
+| `limit`    | Of                                                            | `bound`                                                                                                         | `index`                |
+| ---------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `RANGE`    | `parseInt64`, `parseSafeInteger`                              | by the value's sign, the least or the greatest the target holds: -2^63 or 2^63 - 1, and -(2^53 - 1) or 2^53 - 1 | 0, the first character |
+| `EXPONENT` | `parseDecimal`, `numberFormToDecimal`, `complexFormToComplex` | -6,176 or 6,144, the end of decimal128's exponents that the power of ten of the leading digit is past           | none                   |
 
 ```ts
 json.int64Refusal('-9223372036854775809'); // { limit: 'RANGE', bound: -9223372036854775808n, index: 0 }
@@ -218,8 +218,9 @@ is always read, its places after the point clamped at 6,176: `0e-9999` is 0 and 
 length and a value's size are two bounds. A decimal holds `1e1024` as 1 and 1,024, cheaply, where an
 integer is written out whole, so `decimalText` of a decimal read is as long as its value is large or
 small, to 6,177 digits. A form keeps its exponent as it is written, and `numberFormToDecimal` and
-`complexFormToComplex` hold it as `parseDecimal` does, and its digits to the 1,024 of the longest
-text, throwing a `RangeError` past either.
+`complexFormToComplex` hold it as `parseDecimal` does, throwing the `NumberLimitError` of
+`EXPONENT` it refuses with, its bound and all; and they hold its digits to the 1,024 of the longest
+text, throwing a plain `RangeError` past that, since no text has more.
 
 A text past `maxLength` is refused before any of it is read as a number, so it may be one or not. It
 is refused for the constraint `MAX_LENGTH`: a `NumberConstraintError`, whose message says `the text

@@ -9,6 +9,7 @@ import {
   type FloatForm,
   type IntegerForm,
   type NumberForm,
+  NumberLimitError,
 } from '../src/index.js';
 import { ALL_ON, seeded } from './grammars.js';
 
@@ -162,10 +163,16 @@ describe('numberFormToDecimal', () => {
     '1.5e-6177',
     '1e9007199254740993',
     '1e-99999999999999999999',
-  ])("refuses %s, its exponent outside decimal128's", (text) => {
-    expect(() => numberFormToDecimal(float(text))).toThrow(
-      new RangeError("the value's exponent is outside decimal128's range, -6176 to 6144"),
-    );
+  ])("refuses %s, its exponent outside decimal128's, as the limit EXPONENT", (text) => {
+    const bound = text.includes('e-') ? -6176n : 6144n;
+    expect(() => numberFormToDecimal(float(text))).toThrow(NumberLimitError);
+    expect(() => numberFormToDecimal(float(text))).toThrow(new NumberLimitError('EXPONENT', bound));
+    try {
+      numberFormToDecimal(float(text));
+    } catch (error) {
+      expect(error).toMatchObject({ limit: 'EXPONENT', bound });
+      expect('index' in (error as NumberLimitError)).toBe(false);
+    }
   });
 
   // A form's digits are held to the most a text of a grammar has, its leading zeros among them.
@@ -177,6 +184,19 @@ describe('numberFormToDecimal', () => {
         new RangeError('the form has more than 1024 digits'),
       );
     }
+  });
+
+  // The digits are judged before the exponent: a form past both is past the digits, no limit.
+  it("refuses a form past both 1,024 digits and decimal128's exponents for its digits", () => {
+    const far: FloatForm = {
+      kind: 'FLOAT',
+      integerPart: '9'.repeat(1025),
+      exponent: { digits: '9999' },
+    };
+    expect(() => numberFormToDecimal(far)).toThrow(
+      new RangeError('the form has more than 1024 digits'),
+    );
+    expect(() => numberFormToDecimal(far)).not.toThrow(NumberLimitError);
   });
 
   // No digit the form does not hold is counted: a fraction with no integer part has no 0 before it.

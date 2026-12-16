@@ -442,9 +442,17 @@ describe('a decimal read exactly', () => {
     });
     for (const text of ['1e6145', '1e-6177', `1e${'9'.repeat(1000)}`]) {
       expect(longest.decimalRefusal(text), text).toStrictEqual(outside(text));
-      expect(() => numberFormToDecimal(float(grammar, text)), text).toThrow(
-        new RangeError("the value's exponent is outside decimal128's range, -6176 to 6144"),
-      );
+      // The conversion throws the limit the read refuses with, its bound and its message alike.
+      let thrown: unknown;
+      try {
+        numberFormToDecimal(float(grammar, text));
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown, text).toBeInstanceOf(NumberLimitError);
+      expect(thrown, text).toMatchObject(outside(text));
+      expect('index' in (thrown as NumberLimitError), text).toBe(false);
+      expect(() => longest.parseDecimal(text), text).toThrow((thrown as Error).message);
     }
     // No text of a grammar has more digits, but a form a program builds may.
     expect(numberFormToDecimal({ kind: 'FLOAT', integerPart: '1'.repeat(LONGEST) })).toStrictEqual({

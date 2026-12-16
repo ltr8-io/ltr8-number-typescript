@@ -54,9 +54,10 @@ function part(sign: NumberSign | undefined, magnitude: string): Decimal {
  * `3+4i` is 3 and 4, `-3.5-2e1j` is -3.5 and -2e1, and `-2.5j`, which has no real part, is 0
  * and -2.5.
  *
- * @throws RangeError if a part is past what `numberFormToDecimal` holds, more than 1,024 digits or
- *   an exponent outside decimal128's, the whole being refused and no part rounded or made a zero;
- *   or if a magnitude is not an unsigned integer or float, which no form the grammar gives has
+ * @throws NumberLimitError of `EXPONENT` if a part's exponent is outside decimal128's, as
+ *   `numberFormToDecimal` refuses it, the whole being refused and no part rounded or made a zero
+ * @throws RangeError if a part has more than 1,024 digits, likewise; or if a magnitude is not an
+ *   unsigned integer or float, which no form the grammar gives has
  */
 export function complexFormToComplex(form: ComplexForm): Complex {
   return Object.freeze({
