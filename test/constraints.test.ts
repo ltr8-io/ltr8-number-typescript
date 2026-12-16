@@ -293,7 +293,7 @@ describe('the constraints', () => {
     expect(verdict(bounded, 'NUMBER', '1e400')).toBe('RANGE at 0');
     expect(verdict(bounded, 'BINARY32', '-1e40')).toBe('RANGE at 0');
     expect(verdict(bounded, 'NUMBER', '1e40')).toBe('MAX');
-    expect(verdict(bounded, 'DECIMAL', '1e2147483649')).toBe('MAX_LENGTH');
+    expect(verdict(bounded, 'DECIMAL', '1e2147483649')).toBe('EXPONENT');
     expect(verdict(bounded, 'INT64', '1x')).toBe('CHARACTER at 1');
   });
 
@@ -303,8 +303,11 @@ describe('the constraints', () => {
     const exact = ['BIGINT', 'DECIMAL'] as const;
     expectBroken(bounded, '1e1023', 'MAX', exact);
     expectBroken(bounded, '-1e1023', 'MIN', exact);
-    expectBroken(bounded, '1e1024', 'MAX_LENGTH', exact);
-    expectBroken(bounded, '1e99999999999', 'MAX_LENGTH', exact);
+    expectBroken(bounded, '1e1024', 'MAX_LENGTH', ['BIGINT']);
+    expectBroken(bounded, '1e1024', 'MAX', ['DECIMAL']);
+    expectBroken(bounded, '-1e6144', 'MIN', ['DECIMAL']);
+    expectBroken(bounded, '1e99999999999', 'MAX_LENGTH', ['BIGINT']);
+    expectBroken(bounded, '1e99999999999', 'EXPONENT', ['DECIMAL']);
     // A decimal that a program holds is of any exponent, and is judged by the bounds alone.
     const far = (unscaled: bigint, exponent: number): Decimal => ({ unscaled, exponent });
     expect(bounded.violation(far(1n, 100000000))).toBe('MAX');

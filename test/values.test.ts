@@ -144,23 +144,39 @@ describe('numberFormToDecimal', () => {
   });
 
   it.each([
-    '1e1024',
-    '1.5e1024',
-    '1e-1024',
-    '1.5e-1023',
-    '0e-1024',
+    ['1e6144', 1n, 6144],
+    ['1.5e6144', 15n, 6143],
+    ['1e-6176', 1n, -6176],
+    ['1.5e-6175', 15n, -6176],
+    ['1e1024', 1n, 1024],
+    ['0e-6177', 0n, -6176],
+    ['0e-99999999999999999999', 0n, -6176],
+  ] as const)("reads %s, its exponent within decimal128's", (text, unscaled, exponent) => {
+    expect(numberFormToDecimal(float(text))).toStrictEqual({ unscaled, exponent });
+  });
+
+  it.each([
+    '1e6145',
+    '1.5e6145',
+    '1e-6177',
+    '1.5e-6177',
     '1e9007199254740993',
     '1e-99999999999999999999',
-  ])('refuses %s, which has more than 1,024 digits when written out', (text) => {
+  ])("refuses %s, its exponent outside decimal128's", (text) => {
     expect(() => numberFormToDecimal(float(text))).toThrow(
-      new RangeError('the decimal has more than 1024 digits when written out'),
+      new RangeError("the value's exponent is outside decimal128's range, -6176 to 6144"),
     );
   });
 
-  it('holds to the same a form that no text of a grammar gives', () => {
+  // A form's digits are held to the most a text of a grammar has, its leading zeros among them.
+  it('holds a form that no text of a grammar gives to 1,024 digits', () => {
     const form = (integerPart: string): FloatForm => ({ kind: 'FLOAT', integerPart });
-    expect(numberFormToDecimal(form(`000${'9'.repeat(1024)}`)).unscaled).toBe(10n ** 1024n - 1n);
-    expect(() => numberFormToDecimal(form('9'.repeat(1025)))).toThrow(RangeError);
+    expect(numberFormToDecimal(form(`000${'9'.repeat(1021)}`)).unscaled).toBe(10n ** 1021n - 1n);
+    for (const digits of ['9'.repeat(1025), `0${'9'.repeat(1024)}`]) {
+      expect(() => numberFormToDecimal(form(digits))).toThrow(
+        new RangeError('the form has more than 1024 digits'),
+      );
+    }
   });
 
   it('refuses a form that is no float', () => {

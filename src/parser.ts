@@ -69,7 +69,7 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  * | `parseHexFloat` | the binary64 nearest the value of a hexadecimal float, which may be an infinity or a zero; `-0x0p0` as `-0` | `RANGE` as `parseNumber`; a text that is a `number` and no hexadecimal float, for its form |
  * | `parseHexFloat32` | the same of the binary32, as the `number` that holds it exactly | as `parseHexFloat` |
  * | `parseBigInt` | the integer, a radix's included, exactly | `SPECIAL_VALUE`; `DECIMAL` as `parseSafeInteger`; the constraint `MAX_LENGTH` where a decimal is an integer of more digits than the limit |
- * | `parseDecimal` | the value exactly, with its digits as written (`1.50` is 150 and -2, `1e3` is 1 and 3); an integer, of any radix, with exponent 0, and a zero with none above 0 | `SPECIAL_VALUE`; the constraint `MAX_LENGTH` where the decimal has more digits than the limit when written out |
+ * | `parseDecimal` | the value exactly, with its digits as written (`1.50` is 150 and -2, `1e3` is 1 and 3); an integer, of any radix, with exponent 0, and a zero with none above 0 and none below -6,176 | `SPECIAL_VALUE`; the constraint `EXPONENT` where the decimal's leading digit is outside decimal128's exponents |
  *
  * **A float** is the nearest, ties to the even one. Past the greatest that is an infinity: `1e999`
  * reads as `Infinity` and `1e40`, as a binary32, the same. With `refuseOverflow` each is `RANGE`
@@ -92,10 +92,19 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  * **The length.** A text shorter than the grammar's `minLength`, or longer than its `maxLength`,
  * 128 unless the grammar was given another, is refused by every read for the constraint
  * `MIN_LENGTH` or `MAX_LENGTH`, judged in that order and before any character is read. The two are
- * of the text and not of the value, but that `parseBigInt` and `parseDecimal` hold `maxLength` on
- * the digits of a value written with an exponent too, as many as it has when written out, before the
- * value is made: by default `1e127` is read and `1e128` refused, and `parseDecimal` reads `1e-127`
- * and refuses `1e-128`. It is judged after `DECIMAL` and before the bounds, which raise no limit.
+ * of the text and not of the value, but that `parseBigInt` holds `maxLength` on the digits of an
+ * integer written with an exponent too, as many as it has when written out, before the value is
+ * made: by default `1e127` is read and `1e128` refused. It is judged after `DECIMAL` and before the
+ * bounds, which raise no limit.
+ *
+ * **A decimal's exponent.** `parseDecimal` holds the power of ten of a value's leading digit to IEEE
+ * 754 decimal128's instead, subnormals included: from -6,176 to 6,144, so `1e6144`, `1e-6176` and
+ * `9.99e6144` are read, and `1e6145`, `10e6144` and `1e-6177` refused for the constraint `EXPONENT`.
+ * A zero is read whatever its exponent, its places after the point clamped at 6,176: `0e-9999` is 0
+ * and -6,176. A literal's length and a value's size are two bounds: a decimal holds `1e1024` as 1
+ * and 1,024, cheaply, where an integer is written out whole. The rule is the library's and no
+ * option's, judged from the digits and the exponent before the value is made: after the length,
+ * the form and `SPECIAL_VALUE`, and before the bounds.
  *
  * **The constraints.** A value its target holds, or rounds to, is then judged against the lower
  * bound, `min` or `exclusiveMin`, the upper, `max` or `exclusiveMax`, and then `multipleOf`, and is
@@ -438,9 +447,9 @@ function readDecimal(text: string, by: Reading): Decimal | Refused {
   }
   let value: Decimal;
   if (form.kind === 'FLOAT') {
-    const read = decimalWithin(form, by.settings.maxLength);
+    const read = decimalWithin(form);
     if (read === undefined) {
-      return breaks('MAX_LENGTH');
+      return breaks('EXPONENT');
     }
     value = read;
   } else {

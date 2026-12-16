@@ -54,15 +54,27 @@ describe('complexFormToComplex', () => {
     }
   });
 
-  it('refuses the whole where either part has more than 1,024 digits when written out', () => {
-    const refused = new RangeError('the decimal has more than 1024 digits when written out');
-    for (const text of ['1e1024i', '2-1e1024i', '1e-1024+2i', '1e9007199254740992i']) {
-      expect(() => complexFormToComplex(form(text)), text).toThrow(refused);
+  it('holds each part as a decimal is, and refuses the whole where either is past it', () => {
+    expect(complexFormToComplex(form('1e6144+1e-6176i'))).toStrictEqual({
+      real: { unscaled: 1n, exponent: 6144 },
+      imaginary: { unscaled: 1n, exponent: -6176 },
+    });
+    expect(complexFormToComplex(form('0e-9999i')).imaginary).toStrictEqual({
+      unscaled: 0n,
+      exponent: -6176,
+    });
+    const outside = new RangeError(
+      "the value's exponent is outside decimal128's range, -6176 to 6144",
+    );
+    for (const text of ['1e6145i', '2-1e6145i', '1e-6177+2i', '1e9007199254740992i']) {
+      expect(() => complexFormToComplex(form(text)), text).toThrow(outside);
     }
     const digits = '9'.repeat(1024);
     const imaginary = { unscaled: 10n ** 1024n - 1n, exponent: 0 };
     expect(complexFormToComplex({ imaginaryMagnitude: digits }).imaginary).toStrictEqual(imaginary);
-    expect(() => complexFormToComplex({ imaginaryMagnitude: `${digits}9` })).toThrow(refused);
+    expect(() => complexFormToComplex({ imaginaryMagnitude: `${digits}9` })).toThrow(
+      new RangeError('the form has more than 1024 digits'),
+    );
   });
 
   // A magnitude has no sign, no prefix and no unit of its own, and is not a special value.

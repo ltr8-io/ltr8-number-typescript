@@ -233,10 +233,10 @@ const CONSTRAINT: readonly Refused[] = [
     { constraint: 'MAX_LENGTH' },
   ],
   [
-    'a decimal, MAX_LENGTH of its digits',
-    () => PARSER.parseDecimal(`${DIGITS}e-${DIGITS.slice(0, 4)}`),
-    () => PARSER.decimalRefusal(`${DIGITS}e-${DIGITS.slice(0, 4)}`),
-    { constraint: 'MAX_LENGTH' },
+    'a decimal, EXPONENT',
+    () => PARSER.parseDecimal(`${DIGITS}e-${DIGITS}`),
+    () => PARSER.decimalRefusal(`${DIGITS}e-${DIGITS}`),
+    { constraint: 'EXPONENT' },
   ],
   [
     'a decimal, MIN',
