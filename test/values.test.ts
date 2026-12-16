@@ -186,6 +186,19 @@ describe('numberFormToDecimal', () => {
     }
   });
 
+  // The digits are judged before the exponent: a form past both is past the digits, no limit.
+  it("refuses a form past both 1,024 digits and decimal128's exponents for its digits", () => {
+    const far: FloatForm = {
+      kind: 'FLOAT',
+      integerPart: '9'.repeat(1025),
+      exponent: { digits: '9999' },
+    };
+    expect(() => numberFormToDecimal(far)).toThrow(
+      new RangeError('the form has more than 1024 digits'),
+    );
+    expect(() => numberFormToDecimal(far)).not.toThrow(NumberLimitError);
+  });
+
   // No digit the form does not hold is counted: a fraction with no integer part has no 0 before it.
   it('counts the digits of a fraction with no integer part as they are held', () => {
     const fraction = (fractionDigits: string): FloatForm => ({ kind: 'FLOAT', fractionDigits });

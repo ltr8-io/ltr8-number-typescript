@@ -153,10 +153,10 @@ index: `MIN_LENGTH` or `MAX_LENGTH` of a text whose length the grammar does not 
 A `NumberLimitError` has the `limit`, its `bound`, a `bigint`, the end of the limit the value is
 past, and the `index` where the limit names one:
 
-| `limit`    | Of                               | `bound`                                                                                                         | `index`                |
-| ---------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `RANGE`    | `parseInt64`, `parseSafeInteger` | by the value's sign, the least or the greatest the target holds: -2^63 or 2^63 - 1, and -(2^53 - 1) or 2^53 - 1 | 0, the first character |
-| `EXPONENT` | `parseDecimal`                   | -6,176 or 6,144, the end of decimal128's exponents that the power of ten of the leading digit is past           | none                   |
+| `limit`    | Of                                                            | `bound`                                                                                                         | `index`                |
+| ---------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `RANGE`    | `parseInt64`, `parseSafeInteger`                              | by the value's sign, the least or the greatest the target holds: -2^63 or 2^63 - 1, and -(2^53 - 1) or 2^53 - 1 | 0, the first character |
+| `EXPONENT` | `parseDecimal`, `numberFormToDecimal`, `complexFormToComplex` | -6,176 or 6,144, the end of decimal128's exponents that the power of ten of the leading digit is past           | none                   |
 
 ```ts
 json.int64Refusal('-9223372036854775809'); // { limit: 'RANGE', bound: -9223372036854775808n, index: 0 }

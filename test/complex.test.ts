@@ -85,6 +85,10 @@ describe('complexFormToComplex', () => {
     expect(() => complexFormToComplex({ imaginaryMagnitude: `${digits}9` })).toThrow(
       new RangeError('the form has more than 1024 digits'),
     );
+    // The digits are judged before the exponent: a part past both is past the digits, no limit.
+    const far = (): unknown => complexFormToComplex({ imaginaryMagnitude: `${digits}9e9999` });
+    expect(far).toThrow(new RangeError('the form has more than 1024 digits'));
+    expect(far).not.toThrow(NumberLimitError);
   });
 
   // A magnitude has no sign, no prefix and no unit of its own, and is not a special value.
