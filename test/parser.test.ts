@@ -6,6 +6,8 @@ import {
   numberFormToDecimal,
   numberGrammar,
   numberParser,
+  NumberConstraintError,
+  NumberLimitError,
   NumberSyntaxError,
   type Decimal,
   type FloatForm,
@@ -17,7 +19,8 @@ import { ALL_ON as ALL_ON_GRAMMAR, fuzz, grammarOf, JSON_LONGEST, seeded } from 
 
 /**
  * A read straight to a value answers what the form of the text is worth, and refuses, with a
- * reason and an index, what its target does not hold.
+ * reason and an index, what its target does not take, and with a limit, its bound and its index,
+ * what it cannot hold.
  */
 type Target = 'SAFE_INTEGER' | 'INT64' | 'NUMBER' | 'BINARY32' | 'BIGINT' | 'DECIMAL';
 
@@ -56,6 +59,14 @@ function refusedAs(reason: NumberSyntaxReason, index: number): string {
   return `${reason} at ${String(index)}`;
 }
 
+/** An integer past the target's `RANGE`, at the end `bound` of it, refused at 0. */
+function pastAs(bound: bigint): string {
+  return `RANGE past ${String(bound)} at 0`;
+}
+
+const MIN_INT64 = -(2n ** 63n);
+const MAX_INT64 = 2n ** 63n - 1n;
+
 const PARSES = {
   SAFE_INTEGER: (parser: NumberParser) => parser.parseSafeInteger,
   INT64: (parser: NumberParser) => parser.parseInt64,
@@ -74,15 +85,24 @@ const TRIES = {
   DECIMAL: (parser: NumberParser) => parser.tryParseDecimal,
 } as const;
 
-/** The answer of the read that throws: the value, or the reason and index it refuses with. */
+/**
+ * The answer of the read that throws: the value, the reason and index it refuses with, the limit
+ * with its bound and its index, or the constraint.
+ */
 function read(parser: NumberParser, target: Target, text: string): string {
   try {
     return told(PARSES[target](parser)(text));
   } catch (error) {
-    if (!(error instanceof NumberSyntaxError)) {
-      throw error;
+    if (error instanceof NumberSyntaxError) {
+      return refusedAs(error.reason, error.index);
     }
-    return refusedAs(error.reason, error.index);
+    if (error instanceof NumberLimitError) {
+      return `${error.limit} past ${String(error.bound)} at ${String(error.index)}`;
+    }
+    if (error instanceof NumberConstraintError) {
+      return error.constraint;
+    }
+    throw error;
   }
 }
 
@@ -98,7 +118,7 @@ const LARGEST_EXPONENT = 10_000;
 function nearest(parser: NumberParser, value: number, target: Target, negative: boolean): string {
   const float = target === 'BINARY32' ? Math.fround(value) : value;
   if (!Number.isFinite(float) && parser.options.refuseOverflow) {
-    return refusedAs('RANGE', 0);
+    return 'REFUSE_OVERFLOW';
   }
   return told(float === 0 ? (negative ? -0 : 0) : float);
 }
@@ -106,11 +126,11 @@ function nearest(parser: NumberParser, value: number, target: Target, negative: 
 function integer(parser: NumberParser, value: bigint, target: Target, negative: boolean): string {
   switch (target) {
     case 'SAFE_INTEGER':
-      return value >= BigInt(MIN) && value <= BigInt(MAX)
-        ? told(Number(value))
-        : refusedAs('RANGE', 0);
+      if (value < BigInt(MIN)) return pastAs(BigInt(MIN));
+      return value > BigInt(MAX) ? pastAs(BigInt(MAX)) : told(Number(value));
     case 'INT64':
-      return value >= -(2n ** 63n) && value < 2n ** 63n ? told(value) : refusedAs('RANGE', 0);
+      if (value < MIN_INT64) return pastAs(MIN_INT64);
+      return value > MAX_INT64 ? pastAs(MAX_INT64) : told(value);
     case 'BIGINT':
       return told(value);
     case 'DECIMAL':
@@ -144,7 +164,11 @@ function decimal(
   }
   if (value.exponent >= 0) {
     if (value.exponent > LARGEST_EXPONENT) {
-      return target === 'BIGINT' ? undefined : refusedAs('RANGE', 0);
+      if (target === 'BIGINT') return undefined;
+      const negative = value.unscaled < 0n;
+      return target === 'INT64'
+        ? pastAs(negative ? MIN_INT64 : MAX_INT64)
+        : pastAs(negative ? BigInt(MIN) : BigInt(MAX));
     }
     return integer(parser, value.unscaled * 10n ** BigInt(value.exponent), target, negative);
   }
@@ -334,14 +358,20 @@ function expectRefused(
   expect(TRIES[target](parser)(text), `${target} ${text}`).toBeUndefined();
 }
 
+/** `text` read to `target` is past its `RANGE`, at the end `bound` of it. */
+function expectPast(parser: NumberParser, target: Target, text: string, bound: bigint): void {
+  expect(read(parser, target, text), `${target} ${text}`).toBe(pastAs(bound));
+  expect(TRIES[target](parser)(text), `${target} ${text}`).toBeUndefined();
+}
+
 describe('parseSafeInteger', () => {
   it('refuses what no safe integer is', () => {
     expect(ALL_ON.parseSafeInteger('9007199254740991')).toBe(MAX);
     expect(ALL_ON.parseSafeInteger('-9007199254740991')).toBe(MIN);
-    expectRefused(ALL_ON, 'SAFE_INTEGER', '9007199254740992', 'RANGE', 0);
-    expectRefused(ALL_ON, 'SAFE_INTEGER', '-9007199254740992', 'RANGE', 0);
-    expectRefused(ALL_ON, 'SAFE_INTEGER', '9007199254740993', 'RANGE', 0);
-    expectRefused(ALL_ON, 'SAFE_INTEGER', '100000000000000000000000000000', 'RANGE', 0);
+    expectPast(ALL_ON, 'SAFE_INTEGER', '9007199254740992', BigInt(MAX));
+    expectPast(ALL_ON, 'SAFE_INTEGER', '-9007199254740992', BigInt(MIN));
+    expectPast(ALL_ON, 'SAFE_INTEGER', '9007199254740993', BigInt(MAX));
+    expectPast(ALL_ON, 'SAFE_INTEGER', '100000000000000000000000000000', BigInt(MAX));
     expect(ALL_ON.parseSafeInteger('+9_007_199_254_740_991')).toBe(MAX);
     expect(ALL_ON.parseSafeInteger('-0')).toBe(0);
     expect(ALL_ON.tryParseSafeInteger('42')).toBe(42);
@@ -355,12 +385,12 @@ describe('parseSafeInteger', () => {
     expect(ALL_ON.parseSafeInteger('1_000_000')).toBe(1_000_000);
     expect(ALL_ON.parseSafeInteger('0x1f_ffff_ffff_ffff')).toBe(MAX);
     expect(ALL_ON.parseSafeInteger('-0x1fffffffffffff')).toBe(MIN);
-    expectRefused(ALL_ON, 'SAFE_INTEGER', '0x20000000000000', 'RANGE', 0);
-    expectRefused(ALL_ON, 'SAFE_INTEGER', '0xFFFFFFFFFFFFFFFFe', 'RANGE', 0);
+    expectPast(ALL_ON, 'SAFE_INTEGER', '0x20000000000000', BigInt(MAX));
+    expectPast(ALL_ON, 'SAFE_INTEGER', '0xFFFFFFFFFFFFFFFFe', BigInt(MAX));
     expect(ALL_ON.parseSafeInteger(`0b${'1'.repeat(53)}`)).toBe(MAX);
-    expectRefused(ALL_ON, 'SAFE_INTEGER', `0b1${'0'.repeat(53)}`, 'RANGE', 0);
+    expectPast(ALL_ON, 'SAFE_INTEGER', `0b1${'0'.repeat(53)}`, BigInt(MAX));
     expect(ALL_ON.parseSafeInteger(`0o3${'7'.repeat(17)}`)).toBe(MAX);
-    expectRefused(ALL_ON, 'SAFE_INTEGER', `0o4${'0'.repeat(17)}`, 'RANGE', 0);
+    expectPast(ALL_ON, 'SAFE_INTEGER', `0o4${'0'.repeat(17)}`, BigInt(MAX));
   });
 });
 
@@ -369,12 +399,12 @@ describe('parseInt64', () => {
     expect(ALL_ON.parseInt64('9223372036854775807')).toBe(2n ** 63n - 1n);
     expect(ALL_ON.parseInt64('-9223372036854775808')).toBe(-(2n ** 63n));
     expect(ALL_ON.parseInt64('9007199254740993')).toBe(9007199254740993n);
-    expectRefused(ALL_ON, 'INT64', '9223372036854775808', 'RANGE', 0);
-    expectRefused(ALL_ON, 'INT64', '-9223372036854775809', 'RANGE', 0);
-    expectRefused(ALL_ON, 'INT64', `1${'0'.repeat(1000)}`, 'RANGE', 0);
+    expectPast(ALL_ON, 'INT64', '9223372036854775808', MAX_INT64);
+    expectPast(ALL_ON, 'INT64', '-9223372036854775809', MIN_INT64);
+    expectPast(ALL_ON, 'INT64', `1${'0'.repeat(1000)}`, MAX_INT64);
     expect(ALL_ON.parseInt64('0x7fff_ffff_ffff_ffff')).toBe(2n ** 63n - 1n);
     expect(ALL_ON.parseInt64('-0x8000000000000000')).toBe(-(2n ** 63n));
-    expectRefused(ALL_ON, 'INT64', '0x8000000000000000', 'RANGE', 0);
+    expectPast(ALL_ON, 'INT64', '0x8000000000000000', MAX_INT64);
     expect(ALL_ON.parseInt64('-0')).toBe(0n);
     expect(ALL_ON.tryParseInt64('42')).toBe(42n);
     expectRefused(ALL_ON, 'INT64', '.nan', 'SPECIAL_VALUE', 0);
@@ -383,14 +413,14 @@ describe('parseInt64', () => {
 
   it('reads a decimal that is an integer of 64 bits where allowed', () => {
     expect(INTEGRAL.parseInt64('9.223372036854775807e18')).toBe(2n ** 63n - 1n);
-    expectRefused(INTEGRAL, 'INT64', '9.223372036854775808e18', 'RANGE', 0);
-    expectRefused(INTEGRAL, 'INT64', '1e19', 'RANGE', 0);
-    expectRefused(INTEGRAL, 'INT64', '1e99999999999', 'RANGE', 0);
+    expectPast(INTEGRAL, 'INT64', '9.223372036854775808e18', MAX_INT64);
+    expectPast(INTEGRAL, 'INT64', '1e19', MAX_INT64);
+    expectPast(INTEGRAL, 'INT64', '1e99999999999', MAX_INT64);
     expectRefused(INTEGRAL, 'INT64', '1.5', 'DECIMAL', 1);
     // A fraction is refused as one whatever the length before it: the value is no integer.
     expectRefused(INTEGRAL, 'INT64', '99999999999999999999.5', 'DECIMAL', 20);
     expectRefused(INTEGRAL, 'SAFE_INTEGER', '99999999999999999999.5', 'DECIMAL', 20);
-    expectRefused(INTEGRAL, 'INT64', '99999999999999999999.0', 'RANGE', 0);
+    expectPast(INTEGRAL, 'INT64', '99999999999999999999.0', MAX_INT64);
     expect(INTEGRAL.parseInt64('-0.0e-99999999999')).toBe(0n);
   });
 });
@@ -471,18 +501,21 @@ describe('a decimal read as an integer', () => {
     expect(INTEGRAL.parseSafeInteger('.5e1')).toBe(5);
     expect(INTEGRAL.parseSafeInteger('-9.007199254740991e15')).toBe(MIN);
     expect(INTEGRAL.parseSafeInteger('0.0009007199254740991e19')).toBe(MAX);
-    expectRefused(INTEGRAL, 'SAFE_INTEGER', '9.007199254740992e15', 'RANGE', 0);
-    expectRefused(INTEGRAL, 'SAFE_INTEGER', '1e16', 'RANGE', 0);
-    expectRefused(INTEGRAL, 'SAFE_INTEGER', '1e99999999999', 'RANGE', 0);
+    expectPast(INTEGRAL, 'SAFE_INTEGER', '9.007199254740992e15', BigInt(MAX));
+    expectPast(INTEGRAL, 'SAFE_INTEGER', '1e16', BigInt(MAX));
+    expectPast(INTEGRAL, 'SAFE_INTEGER', '1e99999999999', BigInt(MAX));
     expect(INTEGRAL.parseBigInt('1e40')).toBe(10n ** 40n);
     expect(INTEGRAL.parseBigInt('-0.0001e44')).toBe(-(10n ** 40n));
     expect(INTEGRAL.parseBigInt('12.3400e2')).toBe(1234n);
-    expect(INTEGRAL.bigIntRefusal('1e1024')).toStrictEqual({ constraint: 'MAX_LENGTH' });
+    expect(INTEGRAL.bigIntRefusal('1e1024')).toStrictEqual({
+      constraint: 'MAX_LENGTH',
+      bound: 1024,
+    });
   });
 });
 
 describe('parseDecimal', () => {
-  it('keeps the digits as written, and is never RANGE', () => {
+  it('keeps the digits as written, and is never past RANGE', () => {
     expect(ALL_ON.parseDecimal('1.50')).toStrictEqual({ unscaled: 150n, exponent: -2 });
     expect(ALL_ON.parseDecimal('1e3')).toStrictEqual({ unscaled: 1n, exponent: 3 });
     expect(ALL_ON.parseDecimal('.5')).toStrictEqual({ unscaled: 5n, exponent: -1 });
@@ -493,8 +526,13 @@ describe('parseDecimal', () => {
       unscaled: 0n,
       exponent: -6176,
     });
-    for (const text of ['1e6145', '1e-6177', '1e2147483649', '-1e-999999999999999']) {
-      expect(ALL_ON.decimalRefusal(text), text).toStrictEqual({ constraint: 'EXPONENT' });
+    for (const [text, bound] of [
+      ['1e6145', 6144n],
+      ['1e-6177', -6176n],
+      ['1e2147483649', 6144n],
+      ['-1e-999999999999999', -6176n],
+    ] as const) {
+      expect(ALL_ON.decimalRefusal(text), text).toStrictEqual({ limit: 'EXPONENT', bound });
     }
     expect(ALL_ON.parseDecimal('123_456_789_012_345_678_901_234_567_890')).toStrictEqual({
       unscaled: 123456789012345678901234567890n,

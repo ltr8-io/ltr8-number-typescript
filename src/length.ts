@@ -10,7 +10,7 @@ export interface Lengths {
 }
 
 /**
- * The longest text a grammar reads where it is told no other: the library's own limit, and no
+ * The longest text a grammar reads where it is told no other: the library's own bound, and no
  * standard's. A signed integer of 64 bits is at most 20 characters, the shortest text of a binary64
  * about 25 and an unsigned integer of 256 bits 78, separators aside.
  */
@@ -70,58 +70,54 @@ export function settledLengths(options: {
  */
 export type LengthConstraint = 'MIN_LENGTH' | 'MAX_LENGTH';
 
-/** The first length `text` is not of, or `undefined`. */
+/** A text's refusal for its length: the option broken, and the figure it holds a length to. */
+export interface LengthRefusal {
+  readonly constraint: LengthConstraint;
+  readonly bound: number;
+}
+
+/** The first length `text` is not of, with the figure it was held to, or `undefined`. */
 export function brokenLength(
   text: string,
   { minLength, maxLength }: Lengths,
-): LengthConstraint | undefined {
+): LengthRefusal | undefined {
   if (minLength !== undefined && isShorterThanCodePoints(text, minLength)) {
-    return 'MIN_LENGTH';
+    return { constraint: 'MIN_LENGTH', bound: minLength };
   }
-  return isLongerThanCodePoints(text, maxLength) ? 'MAX_LENGTH' : undefined;
-}
-
-/** The limit a constraint is of, or `undefined` where it is on a value. */
-export function limitOf(constraint: string, lengths: Lengths): number | undefined {
-  switch (constraint) {
-    case 'MIN_LENGTH':
-      return lengths.minLength;
-    case 'MAX_LENGTH':
-      return lengths.maxLength;
-    default:
-      return undefined;
-  }
+  return isLongerThanCodePoints(text, maxLength)
+    ? { constraint: 'MAX_LENGTH', bound: maxLength }
+    : undefined;
 }
 
 /**
  * What `MAX_LENGTH` counted: the text's code points, or the digits of the value it writes, written
- * out with no exponent, where the text is within the limit and its value is not.
+ * out with no exponent, where the text is within `maxLength` and its value is not.
  */
 export type LengthCounted = 'CODE_POINTS' | 'DIGITS';
 
-/** What `text`, refused for `constraint`, was counted in: the digits where it is within `limit`. */
+/** What `text`, refused for `constraint`, was counted in: the digits where it is within `bound`. */
 export function countedOf(
   text: string,
   constraint: string,
-  limit: number | undefined,
+  bound: number | undefined,
 ): LengthCounted {
-  return constraint === 'MAX_LENGTH' && limit !== undefined && !isLongerThanCodePoints(text, limit)
+  return constraint === 'MAX_LENGTH' && bound !== undefined && !isLongerThanCodePoints(text, bound)
     ? 'DIGITS'
     : 'CODE_POINTS';
 }
 
-/** What a text refused for a length is, in words. `limit` is the option's value. */
+/** What a text refused for a length is, in words. `bound` is the option's value. */
 export function brokenLengthText(
   constraint: LengthConstraint,
-  limit: number | undefined,
+  bound: number | undefined,
   counted: LengthCounted,
 ): string {
   const [side, option] =
     constraint === 'MIN_LENGTH' ? ['shorter', 'minLength'] : ['longer', 'maxLength'];
-  if (limit === undefined) {
+  if (bound === undefined) {
     return `the text is ${side} than ${option}`;
   }
   return constraint === 'MAX_LENGTH' && counted === 'DIGITS'
-    ? `the text is a number of more digits than ${option}, ${String(limit)}`
-    : `the text is ${side} than ${option}, ${String(limit)} code points`;
+    ? `the text is a number of more digits than ${option}, ${String(bound)}`
+    : `the text is ${side} than ${option}, ${String(bound)} code points`;
 }

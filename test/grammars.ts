@@ -78,6 +78,9 @@ export function show(value: unknown): string {
   if (typeof value === 'number') {
     return Object.is(value, -0) ? '-0' : String(value);
   }
+  if (typeof value === 'bigint') {
+    return `${String(value)}n`;
+  }
   if (typeof value !== 'object' || value === null) {
     return JSON.stringify(value);
   }

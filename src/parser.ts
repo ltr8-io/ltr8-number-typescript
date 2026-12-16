@@ -10,10 +10,11 @@ import {
 } from './constraints.js';
 import type { Decimal } from './decimal.js';
 import {
-  NumberConstraintError,
-  NumberSyntaxError,
+  refusalError,
   type NumberConstraint,
   type NumberConstraintRefusal,
+  type NumberLimit,
+  type NumberLimitRefusal,
   type NumberRefusal,
   type NumberSyntaxReason,
   type NumberSyntaxRefusal,
@@ -21,7 +22,7 @@ import {
 import { exactOf, writtenOf } from './exact.js';
 import type { FloatForm, NumberForm } from './forms.js';
 import { settingsOf, type NumberGrammar, type Rule, type Settings } from './grammar.js';
-import { brokenLength, countedOf, limitOf, LONGEST, type Lengths } from './length.js';
+import { brokenLength, LONGEST } from './length.js';
 import { decimalFromNumber } from './narrowing.js';
 import { hexFloat, MATCH, number, numberForm, refusal } from './scanner.js';
 import {
@@ -62,18 +63,18 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  *
  * | Read | Answers | Refuses |
  * |---|---|---|
- * | `parseSafeInteger` | the integer, a radix's included, as a `number` that is it exactly | `RANGE` outside -(2^53 - 1) to 2^53 - 1; `SPECIAL_VALUE`; `DECIMAL` for any decimal, or, with `allowIntegralDecimals`, one whose value is not an integer |
- * | `parseInt64` | the integer, a radix's included, as a `bigint` | `RANGE` outside -2^63 to 2^63 - 1; `SPECIAL_VALUE`; `DECIMAL` as `parseSafeInteger` |
- * | `parseNumber` | the binary64 nearest the value, which may be an infinity or a zero; a special value as what it says; `-0` and `-0.0` as `-0` | `RANGE`, with `refuseOverflow`, where a finite value rounds to an infinity |
- * | `parseBinary32` | the same of the binary32, as the `number` that holds it exactly | `RANGE` as `parseNumber` |
- * | `parseHexFloat` | the binary64 nearest the value of a hexadecimal float, which may be an infinity or a zero; `-0x0p0` as `-0` | `RANGE` as `parseNumber`; a text that is a `number` and no hexadecimal float, for its form |
+ * | `parseSafeInteger` | the integer, a radix's included, as a `number` that is it exactly | the limit `RANGE` outside -(2^53 - 1) to 2^53 - 1; `SPECIAL_VALUE`; `DECIMAL` for any decimal, or, with `allowIntegralDecimals`, one whose value is not an integer |
+ * | `parseInt64` | the integer, a radix's included, as a `bigint` | the limit `RANGE` outside -2^63 to 2^63 - 1; `SPECIAL_VALUE`; `DECIMAL` as `parseSafeInteger` |
+ * | `parseNumber` | the binary64 nearest the value, which may be an infinity or a zero; a special value as what it says; `-0` and `-0.0` as `-0` | the constraint `REFUSE_OVERFLOW`, with `refuseOverflow`, where a finite value rounds to an infinity |
+ * | `parseBinary32` | the same of the binary32, as the `number` that holds it exactly | `REFUSE_OVERFLOW` as `parseNumber` |
+ * | `parseHexFloat` | the binary64 nearest the value of a hexadecimal float, which may be an infinity or a zero; `-0x0p0` as `-0` | `REFUSE_OVERFLOW` as `parseNumber`; a text that is a `number` and no hexadecimal float, for its form |
  * | `parseHexFloat32` | the same of the binary32, as the `number` that holds it exactly | as `parseHexFloat` |
- * | `parseBigInt` | the integer, a radix's included, exactly | `SPECIAL_VALUE`; `DECIMAL` as `parseSafeInteger`; the constraint `MAX_LENGTH` where a decimal is an integer of more digits than the limit |
- * | `parseDecimal` | the value exactly, with its digits as written (`1.50` is 150 and -2, `1e3` is 1 and 3); an integer, of any radix, with exponent 0, and a zero with none above 0 and none below -6,176 | `SPECIAL_VALUE`; the constraint `EXPONENT` where the decimal's leading digit is outside decimal128's exponents |
+ * | `parseBigInt` | the integer, a radix's included, exactly | `SPECIAL_VALUE`; `DECIMAL` as `parseSafeInteger`; the constraint `MAX_LENGTH` where a decimal is an integer of more digits than `maxLength` |
+ * | `parseDecimal` | the value exactly, with its digits as written (`1.50` is 150 and -2, `1e3` is 1 and 3); an integer, of any radix, with exponent 0, and a zero with none above 0 and none below -6,176 | `SPECIAL_VALUE`; the limit `EXPONENT` where the decimal's leading digit is outside decimal128's exponents |
  *
  * **A float** is the nearest, ties to the even one. Past the greatest that is an infinity: `1e999`
- * reads as `Infinity` and `1e40`, as a binary32, the same. With `refuseOverflow` each is `RANGE`
- * instead. Below the least it is a zero, which nothing refuses: `1e-400` reads as `0` and
+ * reads as `Infinity` and `1e40`, as a binary32, the same. With `refuseOverflow` each is refused
+ * for the constraint `REFUSE_OVERFLOW` instead. Below the least it is a zero, which nothing refuses: `1e-400` reads as `0` and
  * `-1e-400` as `-0`. A special value is no overflow, and reads as what it says with the option or
  * without. No `number` is a hexadecimal float, under any switch, so `parseNumber` and
  * `parseBinary32` refuse `0x1p0`.
@@ -83,7 +84,7 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  * binary32 values can so round to the other of the two from the one nearest its exact value:
  * `0x1.000001000000001p0` reads as 1, where the binary32 nearest it is 1 + 2^-23. At the greatest
  * binary32 the other is an infinity, so a text just below 2^128 - 2^103, the point where an
- * overflow begins, reads as `Infinity`, or with `refuseOverflow` is `RANGE`:
+ * overflow begins, reads as `Infinity`, or with `refuseOverflow` is `REFUSE_OVERFLOW`:
  * `340282356779733661637539395458142568447` is one.
  *
  * With `allowIntegralDecimals`, `1.0`, `1e3` and `100e-2` read as integers; the value is judged on
@@ -95,16 +96,21 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  * of the text and not of the value, but that `parseBigInt` holds `maxLength` on the digits of an
  * integer written with an exponent too, as many as it has when written out, before the value is
  * made: by default `1e127` is read and `1e128` refused. It is judged after `DECIMAL` and before the
- * bounds, which raise no limit.
+ * bounds. Its refusal's `bound` is the `maxLength` it was held to, whichever it counted.
  *
  * **A decimal's exponent.** `parseDecimal` holds the power of ten of a value's leading digit to IEEE
  * 754 decimal128's instead, subnormals included: from -6,176 to 6,144, so `1e6144`, `1e-6176` and
- * `9.99e6144` are read, and `1e6145`, `10e6144` and `1e-6177` refused for the constraint `EXPONENT`.
+ * `9.99e6144` are read, and `1e6145`, `10e6144` and `1e-6177` refused for the limit `EXPONENT`.
  * A zero is read whatever its exponent, its places after the point clamped at 6,176: `0e-9999` is 0
  * and -6,176. A literal's length and a value's size are two bounds: a decimal holds `1e1024` as 1
- * and 1,024, cheaply, where an integer is written out whole. The rule is the library's and no
- * option's, judged from the digits and the exponent before the value is made: after the length,
- * the form and `SPECIAL_VALUE`, and before the bounds.
+ * and 1,024, cheaply, where an integer is written out whole. It is a limit of the library, which
+ * no option moves, refused as a `NumberLimitError` whose `bound` is the end the value is past,
+ * -6176n or 6144n, with no index. It is judged from the digits and the exponent before the value is
+ * made: after the length, the form and `SPECIAL_VALUE`, and before the bounds.
+ *
+ * **An integer's range** is a limit too: a value past what `parseInt64` or `parseSafeInteger`
+ * holds is refused as a `NumberLimitError` of `RANGE`, whose `bound` is the end it is past, by its
+ * sign, `-(2n ** 63n)` or `2n ** 63n - 1n` of an int64, and whose `index` is 0.
  *
  * **The constraints.** A value its target holds, or rounds to, is then judged against the lower
  * bound, `min` or `exclusiveMin`, the upper, `max` or `exclusiveMax`, and then `multipleOf`, and is
@@ -119,24 +125,28 @@ export interface NumberParserOptions extends NumberConstraintOptions {
  * power of two, and for a binary32, rounded twice, up to 2^74 below it. `1e350` under a `max` of
  * 1e400 reads as `Infinity`, so such a bound does not take the place of `refuseOverflow`. `.nan`
  * breaks every bound, `.inf` every upper bound and `-.inf` every lower, and none is a multiple. A
- * text the read cannot take is refused for that first, with its reason: `1.5` read as an integer
- * is `DECIMAL` whatever the bounds, and `1e999` read with `refuseOverflow` is `RANGE`.
+ * text the read cannot take is refused for that first: `1.5` read as an integer is `DECIMAL`
+ * whatever the bounds, and `1e999` read with `refuseOverflow` is `REFUSE_OVERFLOW`.
  *
- * No read multiplies out an exponent that makes a value longer than its limit, so `1e100000000`
+ * No read multiplies out an exponent that makes a value longer than its bound, so `1e100000000`
  * costs what `1e1` does. Nor does one of a hexadecimal float, `0x1p100000000`, whose size is enough
  * for a bound to judge it by.
  *
  * Each `parse...` answers the value, or throws a {@link NumberSyntaxError} with the reason and
- * the index, a {@link NumberConstraintError} naming the option that refuses the value, and a
- * `TypeError` for an argument that is not a string. Each `tryParse...` answers the value or
- * `undefined`, and throws nothing: an argument that is not a string is refused as any other.
+ * the index, a {@link NumberConstraintError} naming the option that refuses the text or its value,
+ * with the `bound` of one on a length, a {@link NumberLimitError} naming the limit the value is
+ * past, with its `bound` and its `index`, and a `TypeError` for an argument that is not a string.
+ * `isNumberParserError` answers whether an error is one of the three. Each `tryParse...` answers
+ * the value or `undefined`, and throws nothing: an argument that is not a string is refused as any
+ * other.
  *
  * Each `...Refusal` answers why and where its `parse...` would refuse the text, as data and
  * without an error made, or `undefined` where the `parse...` would answer a value: the reason
  * and the index of the {@link NumberSyntaxError}, whether the grammar refuses the text
- * (`CHARACTER`, `END`) or the target its value (`DECIMAL`, `SPECIAL_VALUE`, `RANGE`), or the
- * constraint of the {@link NumberConstraintError}, broken by the text's length or by the value.
- * `'reason' in refusal` tells the two apart.
+ * (`CHARACTER`, `END`) or the target its value (`DECIMAL`, `SPECIAL_VALUE`); the constraint of
+ * the {@link NumberConstraintError}, broken by the text's length or by the value, with its
+ * `bound`; or the limit of the {@link NumberLimitError}, with its `bound` and its `index`.
+ * `'reason' in refusal`, `'constraint' in refusal` and `'limit' in refusal` tell them apart.
  * It is named as its `parse...` is, less the `parse`: `int64Refusal` beside `parseInt64`. The
  * answer is frozen. It is the one read its `parse...` makes, so it costs what that costs, and
  * it throws a `TypeError` for an argument that is not a string.
@@ -225,7 +235,8 @@ export interface NumberParser {
    * A `bigint` and a decimal are judged as the numbers they are. A `number` is judged as the
    * value its bits hold exactly, which is not the decimal it was written as: `0.1` is above a
    * `max` of 0.1. `NaN` and the infinities are judged as `.nan` and `.inf` are.
-   * The lengths are of a text and are never answered. No text reaches a value the host cannot
+   * The lengths are of a text and are never answered, and nor is `REFUSE_OVERFLOW`, which is of a
+   * text's rounding. No text reaches a value the host cannot
    * divide, but a `bigint` of the caller's own may: under a `multipleOf`, one of some 314,500
    * digits makes JavaScriptCore throw its own error.
    *
@@ -256,9 +267,18 @@ function breaks(constraint: NumberConstraint): NumberConstraintRefusal {
   return { constraint };
 }
 
-/** No value a read answers has a `reason` or a `constraint`: a decimal is its two fields. */
+/** The refusal of a value past `limit` at `bound`, at `index` where the limit names a place. */
+function exceeds(limit: NumberLimit, bound: bigint, index?: number): NumberLimitRefusal {
+  return index === undefined ? { limit, bound } : { limit, bound, index };
+}
+
+/** No value a read answers has a `reason`, a `constraint` or a `limit`: a decimal is its two fields. */
 function isRefused(read: unknown): read is Refused {
-  return typeof read === 'object' && read !== null && ('reason' in read || 'constraint' in read);
+  return (
+    typeof read === 'object' &&
+    read !== null &&
+    ('reason' in read || 'constraint' in read || 'limit' in read)
+  );
 }
 
 const MIN_SAFE = BigInt(Number.MIN_SAFE_INTEGER);
@@ -267,13 +287,11 @@ const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_INT64 = -(2n ** 63n);
 const MAX_INT64 = 2n ** 63n - 1n;
 
-const RANGE: Refused = Object.freeze({ reason: 'RANGE', index: 0 });
-
 /** The refusal of `text` for its length or by `rule`, or `undefined` where it is of the form. */
 function unread(rule: Rule, text: string, settings: Settings): Refused | undefined {
   const broken = brokenLength(text, settings);
   if (broken !== undefined) {
-    return breaks(broken);
+    return broken;
   }
   const index = refusal(rule(text, 0, settings), text);
   return index === MATCH ? undefined : refuse(index === text.length ? 'END' : 'CHARACTER', index);
@@ -324,9 +342,14 @@ function judged(value: bigint, by: Reading): bigint | Refused {
 
 /**
  * The integer `text` names, judged by no constraint on a value. A decimal that is an integer of
- * more than `most` digits is refused as `long` says.
+ * more than `most` digits is refused as `long` says of its sign.
  */
-function integer(text: string, by: Reading, most: number, long: Refused): bigint | Refused {
+function integer(
+  text: string,
+  by: Reading,
+  most: number,
+  long: (negative: boolean) => Refused,
+): bigint | Refused {
   const form = scanned(text, by.settings);
   if (isRefused(form)) {
     return form;
@@ -342,18 +365,26 @@ function integer(text: string, by: Reading, most: number, long: Refused): bigint
       if (read === 'DECIMAL') {
         return refuse('DECIMAL', marker(text));
       }
-      return read === 'LONG' ? long : read;
+      return read === 'LONG' ? long(form.sign === 'MINUS') : read;
     }
   }
 }
 
-/** An integer of `least` to `greatest`, neither of more digits than {@link LONGEST}. */
+/**
+ * An integer of `least` to `greatest`, neither of more digits than {@link LONGEST}, or `RANGE` at
+ * the end it is past.
+ */
 function readBounded(text: string, by: Reading, least: bigint, greatest: bigint): bigint | Refused {
-  const value = integer(text, by, LONGEST, RANGE);
+  const value = integer(text, by, LONGEST, (negative) =>
+    exceeds('RANGE', negative ? least : greatest, 0),
+  );
   if (isRefused(value)) {
     return value;
   }
-  return value < least || value > greatest ? RANGE : judged(value, by);
+  if (value < least) {
+    return exceeds('RANGE', least, 0);
+  }
+  return value > greatest ? exceeds('RANGE', greatest, 0) : judged(value, by);
 }
 
 function readSafeInteger(text: string, by: Reading): number | Refused {
@@ -366,7 +397,10 @@ function readInt64(text: string, by: Reading): bigint | Refused {
 }
 
 function readBigInt(text: string, by: Reading): bigint | Refused {
-  const value = integer(text, by, by.settings.maxLength, breaks('MAX_LENGTH'));
+  const value = integer(text, by, by.settings.maxLength, () => ({
+    constraint: 'MAX_LENGTH',
+    bound: by.settings.maxLength,
+  }));
   return isRefused(value) ? value : judged(value, by);
 }
 
@@ -392,7 +426,7 @@ function readFloat(
     broken = judgeSpecial(by.constraints, value);
   } else {
     if (overflows(value, by)) {
-      return RANGE;
+      return breaks('REFUSE_OVERFLOW');
     }
     // The text's value is judged, never the float it rounds to.
     broken = by.constraints === undefined ? undefined : judge(by.constraints, writtenForm(form));
@@ -414,7 +448,7 @@ function readHexadecimal(
   const nearest = binaryToNumber(exact);
   const value = narrow === undefined ? nearest : narrow(nearest);
   if (overflows(value, by)) {
-    return RANGE;
+    return breaks('REFUSE_OVERFLOW');
   }
   const broken = judgeBinary(by.constraints, exact);
   return broken === undefined ? value : breaks(broken);
@@ -448,8 +482,8 @@ function readDecimal(text: string, by: Reading): Decimal | Refused {
   let value: Decimal;
   if (form.kind === 'FLOAT') {
     const read = decimalWithin(form);
-    if (read === undefined) {
-      return breaks('EXPONENT');
+    if (typeof read === 'bigint') {
+      return exceeds('EXPONENT', read);
     }
     value = read;
   } else {
@@ -486,16 +520,6 @@ function violationOf(
   throw new TypeError('value must be a number, a bigint or a decimal');
 }
 
-/** The error of `text` refused for `constraint`, a length's stating its limit and what it counted. */
-function constraintError(
-  text: string,
-  constraint: NumberConstraint,
-  lengths: Lengths,
-): NumberConstraintError {
-  const limit = limitOf(constraint, lengths);
-  return new NumberConstraintError(constraint, limit, countedOf(text, constraint, limit));
-}
-
 /** The three entry points of one read. */
 function entryPoints<T>(
   read: (text: string, by: Reading) => T | Refused,
@@ -512,9 +536,7 @@ function entryPoints<T>(
       }
       const value = read(text, by);
       if (isRefused(value)) {
-        throw 'constraint' in value
-          ? constraintError(text, value.constraint, by.settings)
-          : new NumberSyntaxError(value.reason, value.index);
+        throw refusalError(value, text);
       }
       return value;
     },

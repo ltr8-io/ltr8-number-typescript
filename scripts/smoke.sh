@@ -34,6 +34,7 @@ import { createRequire } from 'node:module';
 const expected = [
   'JSON_NUMBER_GRAMMAR',
   'NumberConstraintError',
+  'NumberLimitError',
   'NumberSyntaxError',
   'bigintToSafeInteger',
   'compareDecimals',
@@ -44,6 +45,7 @@ const expected = [
   'decimalText',
   'decimalToNumber',
   'floatText',
+  'isNumberParserError',
   'numberFormToBigInt',
   'numberFormToDecimal',
   'numberFormToNumber',

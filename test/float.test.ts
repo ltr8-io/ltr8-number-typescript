@@ -16,7 +16,7 @@ const ALL_ON = numberParser({ grammar: ALL_ON_GRAMMAR });
 const REFUSING = numberParser({ grammar: ALL_ON_GRAMMAR, refuseOverflow: true });
 const DECIMALS = numberParser({ grammar: JSON_LONGEST });
 
-const OVERFLOW = { reason: 'RANGE', index: 0 };
+const OVERFLOW = { constraint: 'REFUSE_OVERFLOW' };
 
 /** A decimal from its text. */
 function d(text: string): Decimal {

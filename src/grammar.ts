@@ -1,12 +1,12 @@
 import {
-  NumberConstraintError,
   NumberSyntaxError,
+  refusalError,
   type NumberRefusal,
   type NumberSyntaxReason,
   type NumberSyntaxRefusal,
 } from './errors.js';
 import type { ComplexForm, NumberForm, RationalForm } from './forms.js';
-import { brokenLength, limitOf, settledLengths, type Lengths } from './length.js';
+import { brokenLength, settledLengths, type Lengths } from './length.js';
 import {
   complex,
   complexForm,
@@ -63,18 +63,19 @@ export interface NumberGrammarOptions {
  * `scanRefusal` alone read a `number` out of a larger text.
  *
  * - `parse...` answers the form. It throws a {@link NumberConstraintError} whose constraint is
- *   `MIN_LENGTH` or `MAX_LENGTH` for a text of a length the options do not admit, judged before any
- *   character is read, so whether or not the text is of the form. Any other it refuses with a
- *   {@link NumberSyntaxError} whose reason is `CHARACTER` or `END` and whose index is the first
- *   character no text of the form continues with. It throws a `TypeError` for an argument that is
- *   not a string.
+ *   `MIN_LENGTH` or `MAX_LENGTH`, and whose `bound` is the `minLength` or `maxLength`, for a text of
+ *   a length the options do not admit, judged before any character is read, so whether or not the
+ *   text is of the form. Any other it refuses with a {@link NumberSyntaxError} whose reason is
+ *   `CHARACTER` or `END` and whose index is the first character no text of the form continues
+ *   with. It throws a `TypeError` for an argument that is not a string. A grammar refuses for no
+ *   limit: a `NumberLimitError` is a parser's.
  * - `tryParse...` answers the form, or `undefined`. It throws nothing: an argument that is not a
  *   string is refused as any other.
  * - `is...` answers whether the text is of the form, and throws nothing.
  * - `...Refusal` answers why and where its `parse...` would refuse the text, as data and without an
- *   error made: the constraint the {@link NumberConstraintError} states, or the reason and the
- *   index the {@link NumberSyntaxError} does, frozen, or `undefined` where the `parse...` would
- *   answer a form. `'constraint' in refusal` tells a text of a length not admitted, which may be
+ *   error made: the constraint and the bound the {@link NumberConstraintError} states, or the
+ *   reason and the index the {@link NumberSyntaxError} does, frozen, or `undefined` where the
+ *   `parse...` would answer a form. `'constraint' in refusal` tells a text of a length not admitted, which may be
  *   of the form, from one that is not. No form is made. It is named as its `parse...` is, less the
  *   `parse`: `refusal` beside `parse`, `rationalRefusal` beside `parseRational`. It throws a
  *   `TypeError` for an argument that is not a string.
@@ -356,9 +357,9 @@ function entryPoints<F>(
       if (typeof text !== 'string') {
         throw new TypeError('text must be a string');
       }
-      const constraint = brokenLength(text, settings);
-      if (constraint !== undefined) {
-        throw new NumberConstraintError(constraint, limitOf(constraint, settings));
+      const broken = brokenLength(text, settings);
+      if (broken !== undefined) {
+        throw refusalError(broken, text);
       }
       const index = refusal(rule(text, 0, settings), text);
       if (index !== MATCH) {
@@ -372,9 +373,9 @@ function entryPoints<F>(
       if (typeof text !== 'string') {
         throw new TypeError('text must be a string');
       }
-      const constraint = brokenLength(text, settings);
-      if (constraint !== undefined) {
-        return Object.freeze({ constraint });
+      const broken = brokenLength(text, settings);
+      if (broken !== undefined) {
+        return Object.freeze(broken);
       }
       const index = refusal(rule(text, 0, settings), text);
       return index === MATCH ? undefined : refusedAt(index, text);
@@ -386,6 +387,6 @@ function entryPoints<F>(
  * The grammar with every switch off, whose `number` is exactly that of JSON, RFC 8259 section 6: an
  * optional minus, an integer part with no leading zero, an optional fraction of at least one digit,
  * and an optional exponent of at least one digit. Its texts are of at most 128 code points, the
- * default, which RFC 8259 does not say; `numberGrammar({ maxLength })` makes one of another limit.
+ * default, which RFC 8259 does not say; `numberGrammar({ maxLength })` makes one of another bound.
  */
 export const JSON_NUMBER_GRAMMAR: NumberGrammar = numberGrammar();

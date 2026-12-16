@@ -103,10 +103,6 @@ describe('NumberSyntaxError', () => {
     expect(refusal(() => PARSER.parseSafeInteger('.inf')).message).toBe(
       'the text is a special value, which the target does not hold',
     );
-    const finite = numberParser({ grammar: ALL_ON, refuseOverflow: true });
-    expect(refusal(() => finite.parseNumber('1e400')).message).toBe(
-      'the text is outside the range the target holds',
-    );
   });
 
   it('says the same of every text refused for the same reason at the same index', () => {
