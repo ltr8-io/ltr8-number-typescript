@@ -295,8 +295,8 @@ const NO_LIMIT = 'No refusal of this library is a limit.';
  * The limits the README in `directory` lists under `## The limits`, outside the contract, which
  * its `## A limit` lays out: a row of the table headed `Refusal`, `Reads`, `What it holds` and
  * `Bound` for each, or none where the section says {@link NO_LIMIT}. The other table of the
- * section, of each `max_length`'s ceiling, lists no limit. A README with no such section, or
- * whose section holds neither, is the suite's fault.
+ * section, of each `max_length`'s ceiling, lists no limit. A README with no such section, whose
+ * section holds neither or both, or whose table has no row, is the suite's fault.
  */
 export function suiteLimits(directory: string): readonly ListedLimit[] | Fault {
   const text = readFileSync(join(directory, 'README.md'), 'utf8');
@@ -306,11 +306,11 @@ export function suiteLimits(directory: string): readonly ListedLimit[] | Fault {
   const end = after.search(/\n(## |<!-- common)/u);
   const lines = (end < 0 ? after : after.slice(0, end)).split('\n');
   const header = lines.findIndex((line) => /^\| *Refusal *\| *Reads *\|/u.test(line));
+  const none = lines.includes(NO_LIMIT);
   if (header < 0) {
-    return lines.includes(NO_LIMIT)
-      ? []
-      : { file: 'README.md', fault: `lists no limit and does not say: ${NO_LIMIT}` };
+    return none ? [] : { file: 'README.md', fault: `lists no limit and does not say: ${NO_LIMIT}` };
   }
+  if (none) return { file: 'README.md', fault: `lists limits and says: ${NO_LIMIT}` };
   const limits: ListedLimit[] = [];
   for (const line of lines.slice(header + 2)) {
     if (!line.startsWith('|')) break;
@@ -323,7 +323,9 @@ export function suiteLimits(directory: string): readonly ListedLimit[] | Fault {
       reads: (reads ?? '').split(',').map((format) => format.trim().replace(/`/gu, '')),
     });
   }
-  return limits;
+  return limits.length > 0
+    ? limits
+    : { file: 'README.md', fault: 'has a table of limits with no row' };
 }
 
 /**
@@ -1230,7 +1232,7 @@ export function judgeRead<V, R extends object = object>(
     const answer = outcome.value;
     if (refused === undefined) {
       if (answer !== undefined) {
-        out.push(`${name} answered ${JSON.stringify(answer)}, expected nothing of a text accepted`);
+        out.push(`${name} answered ${answerText(answer)}, expected nothing of a text accepted`);
       }
       continue;
     }
@@ -1252,7 +1254,7 @@ export function judgeRead<V, R extends object = object>(
     }
     const stated = question.refused?.(answer);
     if (stated === undefined) {
-      out.push(`${name} answered ${JSON.stringify(answer)}, expected ${refusalText(refused)}`);
+      out.push(`${name} answered ${answerText(answer)}, expected ${refusalText(refused)}`);
     } else if (
       'constraint' in stated
         ? stated.constraint !== refused.constraint
@@ -1291,6 +1293,16 @@ export function judgeOptions(
 export function namesConstraint(named: string, stated: string): boolean {
   const camel = stated.replace(/_([a-z0-9])/gu, (_, letter: string) => letter.toUpperCase());
   return named === stated.toUpperCase() || named === camel;
+}
+
+/**
+ * A library's answer as a difference states it: its JSON, a `bigint` in it written as its digits
+ * and `n`, as a string, since JSON has no form of one and `JSON.stringify` throws on it.
+ */
+export function answerText(answer: unknown): string {
+  return JSON.stringify(answer, (_key, each: unknown) =>
+    typeof each === 'bigint' ? `${each.toString()}n` : each,
+  );
 }
 
 /** A refusal as a difference states it. */

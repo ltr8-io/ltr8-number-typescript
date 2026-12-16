@@ -11,6 +11,7 @@ import {
   type HubCase,
   type Json,
   judgeOptions,
+  judgeRead,
   readSuite,
   suiteLimits,
   withoutConstraints,
@@ -146,5 +147,49 @@ describe('the list of limits', () => {
       file: 'README.md',
       fault: 'has no section The limits',
     });
+  });
+
+  it('is a fault of the suite where its table has no row', () => {
+    const header = '| Refusal | Reads | What it holds | Bound |\n|---|---|---|---|\n';
+    for (const after of ['', '\nA limit.\n']) {
+      expect(listed(`## The limits\n\nA limit.\n\n${header}${after}\n${CEILINGS}`)).toEqual({
+        file: 'README.md',
+        fault: 'has a table of limits with no row',
+      });
+    }
+  });
+
+  it('is a fault of the suite where the README lists limits and says it has none', () => {
+    expect(
+      listed(
+        '## The limits\n\nNo refusal of this library is a limit.\n\n' +
+          '| Refusal | Reads | What it holds | Bound |\n|---|---|---|---|\n' +
+          '| `RANGE` | `int64` | an int64 | 2^63 - 1 |\n',
+      ),
+    ).toEqual({
+      file: 'README.md',
+      fault: 'lists limits and says: No refusal of this library is a limit.',
+    });
+  });
+});
+
+describe('a difference in an answer', () => {
+  it('states a bigint the answer holds, which JSON cannot', () => {
+    const big = { limit: 'RANGE', bound: 2n ** 64n };
+    const question = {
+      raising: {},
+      syntax: () => undefined,
+      differs: () => undefined,
+      refusal: { refusal: () => Object.freeze(big) },
+      refused: () => undefined,
+    };
+    expect(judgeRead(caseOf({ input: 'a', accepted: 'a' }), question)).toEqual([
+      'refusal answered {"limit":"RANGE","bound":"18446744073709551616n"}, ' +
+        'expected nothing of a text accepted',
+    ]);
+    const refused = caseOf({ input: 'a', refused: { reason: 'END', index: 0 } });
+    expect(judgeRead(refused, question)).toEqual([
+      'refusal answered {"limit":"RANGE","bound":"18446744073709551616n"}, expected END at 0',
+    ]);
   });
 });
