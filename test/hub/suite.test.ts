@@ -11,7 +11,9 @@ import {
   type HubCase,
   type Json,
   judgeOptions,
+  judgeRead,
   readSuite,
+  suiteLimits,
   withoutConstraints,
 } from './suite.js';
 
@@ -96,6 +98,98 @@ describe('options that are refused', () => {
     expect(judgeOptions(c, { refuses, makes: () => 1, breaks }, isRefusal)).toEqual([
       'makes made one, expected a refusal of the options',
       'breaks threw TypeError: is no function, expected a refusal of the options',
+    ]);
+  });
+});
+
+describe('the list of limits', () => {
+  /** What the reader makes of a README whose section of limits is `section`. */
+  function listed(section: string): ReturnType<typeof suiteLimits> {
+    const directory = mkdtempSync(join(tmpdir(), 'ltr8-suite-'));
+    directories.push(directory);
+    writeFileSync(
+      join(directory, 'README.md'),
+      `# Cases\n\n${section}\n## The version\n\n<!-- common: begin -->\n## A limit\n\n` +
+        '| Refusal | Reads | What it holds | Bound |\n|---|---|---|---|\n| `X` | `y` | z | 1 |\n',
+    );
+    return suiteLimits(directory);
+  }
+
+  const CEILINGS =
+    '| `max_length` of | Default | Ceiling |\n|---|---:|---:|\n| `a`, `b` | 128 | 1,024 |\n';
+
+  it('is each row of the table of limits, and none of the ceilings or the contract', () => {
+    expect(
+      listed(
+        '## The limits\n\nA limit.\n\n| Refusal | Reads | What it holds | Bound |\n' +
+          '|---|---|---|---|\n| `exponent` | `decimal` | an exponent | -6,176 to 6,144 |\n' +
+          '| `RANGE` | `int64`, `integer` | an int64 | 2^63 - 1 |\n\n' +
+          CEILINGS,
+      ),
+    ).toEqual([
+      { refusal: 'exponent', reads: ['decimal'] },
+      { refusal: 'RANGE', reads: ['int64', 'integer'] },
+    ]);
+  });
+
+  it('is empty where the README says the library has none', () => {
+    expect(
+      listed(`## The limits\n\nA limit.\n\nNo refusal of this library is a limit.\n\n${CEILINGS}`),
+    ).toEqual([]);
+  });
+
+  it('is a fault of the suite where the README lists none and does not say so', () => {
+    expect(listed(`## The limits\n\nA limit.\n\n${CEILINGS}`)).toEqual({
+      file: 'README.md',
+      fault: 'lists no limit and does not say: No refusal of this library is a limit.',
+    });
+    expect(listed('## Other\n')).toEqual({
+      file: 'README.md',
+      fault: 'has no section The limits',
+    });
+  });
+
+  it('is a fault of the suite where its table has no row', () => {
+    const header = '| Refusal | Reads | What it holds | Bound |\n|---|---|---|---|\n';
+    for (const after of ['', '\nA limit.\n']) {
+      expect(listed(`## The limits\n\nA limit.\n\n${header}${after}\n${CEILINGS}`)).toEqual({
+        file: 'README.md',
+        fault: 'has a table of limits with no row',
+      });
+    }
+  });
+
+  it('is a fault of the suite where the README lists limits and says it has none', () => {
+    expect(
+      listed(
+        '## The limits\n\nNo refusal of this library is a limit.\n\n' +
+          '| Refusal | Reads | What it holds | Bound |\n|---|---|---|---|\n' +
+          '| `RANGE` | `int64` | an int64 | 2^63 - 1 |\n',
+      ),
+    ).toEqual({
+      file: 'README.md',
+      fault: 'lists limits and says: No refusal of this library is a limit.',
+    });
+  });
+});
+
+describe('a difference in an answer', () => {
+  it('states a bigint the answer holds, which JSON cannot', () => {
+    const big = { limit: 'RANGE', bound: 2n ** 64n };
+    const question = {
+      raising: {},
+      syntax: () => undefined,
+      differs: () => undefined,
+      refusal: { refusal: () => Object.freeze(big) },
+      refused: () => undefined,
+    };
+    expect(judgeRead(caseOf({ input: 'a', accepted: 'a' }), question)).toEqual([
+      'refusal answered {"limit":"RANGE","bound":"18446744073709551616n"}, ' +
+        'expected nothing of a text accepted',
+    ]);
+    const refused = caseOf({ input: 'a', refused: { reason: 'END', index: 0 } });
+    expect(judgeRead(refused, question)).toEqual([
+      'refusal answered {"limit":"RANGE","bound":"18446744073709551616n"}, expected END at 0',
     ]);
   });
 });
