@@ -16,7 +16,7 @@
     "json",
     "parser"
   ],
-  "homepage": "https://github.com/ltr8-io/ltr8-number-typescript#readme",
+  "homepage": "https://ltr8.io/number/typescript/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ltr8-io/ltr8-number-typescript.git"
