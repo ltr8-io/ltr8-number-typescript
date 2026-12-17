@@ -3,6 +3,8 @@
 What each version of `@ltr8/number` changed. Its `MAJOR.MINOR` is the project's, the same in every
 port; its patch is this port's own.
 
+## Unreleased
+
 ## 1.0.0 - 2026-12-17
 
 The first release (ltr8-io/ltr8-number#7). It reads a number's text in full, against a grammar the

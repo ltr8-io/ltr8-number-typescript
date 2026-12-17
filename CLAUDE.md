@@ -43,7 +43,7 @@ Five rules are the project's:
   number. A patch is this port's alone: a fix to a defect against the suite, to the cost or to the
   build, or what npm alone needs for the packaging, that breaks no dependent. It changes no surface
   and no answer the suite asks for, and moves no other port's number. A prerelease is this port's
-  own, `1.0.0-rc.0`, and claims no alignment.
+  own, `1.0.1-rc.0`, and claims no alignment.
 
 The library was written in the TSON implementation for TypeScript,
 `litterat/ltr8-io-tson-typescript`, and imported here with its tests; the commit that brought it
