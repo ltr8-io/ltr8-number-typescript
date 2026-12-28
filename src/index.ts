@@ -30,6 +30,19 @@ export {
   type ResolvedNumberGrammarOptions,
 } from './grammar.js';
 
+// The formats, one a type.
+export {
+  INTEGER_READ_REFUSAL,
+  INTEGER_WRITE_REFUSAL,
+  integerFormat,
+  STANDARD_INTEGER_FORMAT,
+  type IntegerBound,
+  type IntegerFormat,
+  type IntegerFormatOptions,
+  type IntegerReadRefusal,
+  type IntegerWriteRefusal,
+  type ResolvedIntegerFormatOptions,
+} from './integerFormat.js';
 
 // The bounds, the step and the size a format is made with, and why options make none.
 export {
