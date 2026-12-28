@@ -232,7 +232,9 @@ export class CallerRefusal extends Error {
     signed?: boolean,
   ) {
     super('the reader’s caller refusal');
-    if (signed !== undefined) Object.defineProperty(this, 'signed', { value: signed });
+    if (signed !== undefined) {
+      this.signed = signed;
+    }
   }
 }
 
