@@ -1031,7 +1031,7 @@ describe('the options', () => {
   });
 
   it('refuse an option they do not take at its default value too', () => {
-    expect(() => floatFormat({ ...integerFormat().options } as never)).toThrow(
+    expect(() => floatFormat({ ...integerFormat().options })).toThrow(
       new TypeError('allowIntegralDecimals is no option of this format'),
     );
     expect(() => floatFormat({ allowIntegralDecimals: false } as never)).toThrow(TypeError);
