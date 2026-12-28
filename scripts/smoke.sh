@@ -62,6 +62,7 @@ const expected = [
   'decimalFromNumber',
   'decimalText',
   'decimalToNumber',
+  'decimalWriter',
   'floatFormat',
   'floatText',
   'integerFormat',

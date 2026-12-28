@@ -56,6 +56,13 @@ export {
   type ResolvedDecimalFormatOptions,
 } from './decimalFormat.js';
 export {
+  decimalWriter,
+  type DecimalRounding,
+  type DecimalWriter,
+  type DecimalWriterOptions,
+  type ResolvedDecimalWriterOptions,
+} from './decimalWriter.js';
+export {
   FLOAT_READ_REFUSAL,
   FLOAT_WRITE_REFUSAL,
   floatFormat,

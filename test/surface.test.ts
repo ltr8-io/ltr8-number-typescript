@@ -20,6 +20,8 @@ describe('the surface of the library', () => {
         'STANDARD_DECIMAL_FORMAT',
         'DECIMAL_READ_REFUSAL',
         'DECIMAL_WRITE_REFUSAL',
+        // An exact decimal written to places.
+        'decimalWriter',
         'floatFormat',
         'STANDARD_FLOAT_FORMAT',
         'FLOAT_READ_REFUSAL',
