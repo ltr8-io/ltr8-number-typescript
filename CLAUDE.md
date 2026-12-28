@@ -79,9 +79,10 @@ contract this library's suite does not reach, each by a wrong answer it fails.
 caller's refusals each read and write is asked through as well, the helpers it asks beside the
 formats, each through the reader's recorder, the package's exports it sets aside, each with why,
 the names the README states in prose alone, the fields a refusal holds, and the figures a run comes
-to (`COUNTS`). `test/hub/gives.ts` holds the lines the reader finds of each case this port rounds
-twice, which each difference states. `test/hub/number.test.ts` runs the suite through the adapter,
-and proves by planted wrong answers each comparison over this library's cases.
+to (`COUNTS`). Each case this port rounds twice is a difference that states the port's answer in
+the case's terms, which the reader judges in place of the case's own. `test/hub/number.test.ts`
+runs the suite through the adapter, and proves by planted wrong answers each comparison over this
+library's cases.
 `test/hub/twice.test.ts` works out from each case of `binary32` and `hex-float32` what the README
 holds a port that rounds a binary32 twice to, and holds the list of differences and the port's
 reads to it. Each case's judge tells a tally every entry point it asks, and is faulted for one the

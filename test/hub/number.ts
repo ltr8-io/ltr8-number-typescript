@@ -46,7 +46,6 @@ import {
   type Complex,
 } from '../../src/index.js';
 import * as PACKAGE from '../../src/index.js';
-import { GIVES } from './gives.js';
 import {
   type Adapter,
   type Counts,
@@ -66,6 +65,7 @@ import {
   type PortRefusal,
   type ReadEntry,
   type RefusalKind,
+  type StatedAnswer,
   type WriteEntry,
 } from './suite.js';
 
@@ -254,9 +254,17 @@ function read(handed: Handed, kind: RefusalKind, name: string, more: Figures = {
   return refusal(kind, name, more, { caller: 'read', handed });
 }
 
-/** A refusal of the reader's caller refusal of a write. */
-function write(kind: RefusalKind, name: string, more: Figures = {}): CallerRefusal {
-  return refusal(kind, name, more, { caller: 'write' });
+/**
+ * A refusal of the reader's caller refusal of a write, holding the format the library handed it.
+ * The text a write's refusal is handed is the text the write would write, which no case states.
+ */
+function write(
+  format: unknown,
+  kind: RefusalKind,
+  name: string,
+  more: Figures = {},
+): CallerRefusal {
+  return refusal(kind, name, more, { caller: 'write', handed: { format } });
 }
 
 const INTEGER_READ: IntegerReadRefusal = {
@@ -273,10 +281,11 @@ const INTEGER_READ: IntegerReadRefusal = {
 };
 
 const INTEGER_WRITE: IntegerWriteRefusal = {
-  syntax: (_text, _format, reason, index) => write('syntax', reason, { index }),
-  length: (_format, constraint, count, bound) => write('constraint', constraint, { count, bound }),
-  size: (_text, _format, size) => write('constraint', 'SIZE', { bound: size.bits }),
-  bound: (_text, _format, constraint) => write('constraint', constraint),
+  syntax: (_text, format, reason, index) => write(format, 'syntax', reason, { index }),
+  length: (format, constraint, count, bound) =>
+    write(format, 'constraint', constraint, { count, bound }),
+  size: (_text, format, size) => write(format, 'constraint', 'SIZE', { bound: size.bits }),
+  bound: (_text, format, constraint) => write(format, 'constraint', constraint),
 };
 
 const DECIMAL_READ: DecimalReadRefusal = {
@@ -291,10 +300,11 @@ const DECIMAL_READ: DecimalReadRefusal = {
 };
 
 const DECIMAL_WRITE: DecimalWriteRefusal = {
-  syntax: (_text, _format, reason, index) => write('syntax', reason, { index }),
-  length: (_format, constraint, count, bound) => write('constraint', constraint, { count, bound }),
-  bound: (_text, _format, constraint) => write('constraint', constraint),
-  limit: (_text, _format, limit, bound) => write('limit', limit, { bound }),
+  syntax: (_text, format, reason, index) => write(format, 'syntax', reason, { index }),
+  length: (format, constraint, count, bound) =>
+    write(format, 'constraint', constraint, { count, bound }),
+  bound: (_text, format, constraint) => write(format, 'constraint', constraint),
+  limit: (_text, format, limit, bound) => write(format, 'limit', limit, { bound }),
 };
 
 const FLOAT_READ: FloatReadRefusal = {
@@ -309,11 +319,12 @@ const FLOAT_READ: FloatReadRefusal = {
 };
 
 const FLOAT_WRITE: FloatWriteRefusal = {
-  syntax: (_text, _format, reason, index) => write('syntax', reason, { index }),
-  length: (_format, constraint, count, bound) => write('constraint', constraint, { count, bound }),
-  bound: (_text, _format, constraint) => write('constraint', constraint),
-  constraint: (_text, _format, constraint) => write('constraint', constraint),
-  unwritable: (_format, reason) => write('unwritable', reason),
+  syntax: (_text, format, reason, index) => write(format, 'syntax', reason, { index }),
+  length: (format, constraint, count, bound) =>
+    write(format, 'constraint', constraint, { count, bound }),
+  bound: (_text, format, constraint) => write(format, 'constraint', constraint),
+  constraint: (_text, format, constraint) => write(format, 'constraint', constraint),
+  unwritable: (format, reason) => write(format, 'unwritable', reason),
 };
 
 const RATIONAL_READ: RationalReadRefusal = {
@@ -324,8 +335,9 @@ const RATIONAL_READ: RationalReadRefusal = {
 };
 
 const RATIONAL_WRITE: RationalWriteRefusal = {
-  syntax: (_text, _format, reason, index) => write('syntax', reason, { index }),
-  length: (_format, constraint, count, bound) => write('constraint', constraint, { count, bound }),
+  syntax: (_text, format, reason, index) => write(format, 'syntax', reason, { index }),
+  length: (format, constraint, count, bound) =>
+    write(format, 'constraint', constraint, { count, bound }),
 };
 
 const COMPLEX_READ: ComplexReadRefusal = {
@@ -338,9 +350,10 @@ const COMPLEX_READ: ComplexReadRefusal = {
 };
 
 const COMPLEX_WRITE: ComplexWriteRefusal = {
-  syntax: (_text, _format, reason, index) => write('syntax', reason, { index }),
-  length: (_format, constraint, count, bound) => write('constraint', constraint, { count, bound }),
-  limit: (_text, _format, limit, bound) => write('limit', limit, { bound }),
+  syntax: (_text, format, reason, index) => write(format, 'syntax', reason, { index }),
+  length: (format, constraint, count, bound) =>
+    write(format, 'constraint', constraint, { count, bound }),
+  limit: (_text, format, limit, bound) => write(format, 'limit', limit, { bound }),
 };
 
 /**
@@ -1037,7 +1050,7 @@ function hexFormMore(c: HubCase, helpers: Helpers): readonly string[] {
 }
 
 function hexFormRequired(c: HubCase): readonly string[] {
-  return c.input === undefined ? [] : ['isHexFloat'];
+  return c.input === undefined ? [] : ['numberGrammar', 'isHexFloat'];
 }
 
 function floatFormatOf(width: FloatWidth, hex: boolean): FormatAdapter {
@@ -1394,76 +1407,80 @@ export const BINARY32_TWICE =
 
 /**
  * The cases of `binary32` and `hex-float32` that accept a text whose binary32 rounded twice is not
- * the one stated, or that breaks a bound rounded twice. `test/hub/twice.test.ts` holds each to what
- * the README holds such a port to.
+ * the one stated, or that breaks a bound rounded twice, each with what the port answers, in the
+ * case's terms: the binary32 it reads and the text it writes of it, or the constraint it refuses
+ * the text for. `test/hub/twice.test.ts` holds each to what the README holds such a port to.
  */
-export const ROUNDED_TWICE: readonly string[] = [
-  'at-a-bound.binary32.rounded.34',
-  'at-a-bound.binary32.rounded.42',
-  'at-a-bound.hex-float32.rounded.25',
-  'choice-binary32.all-on.12',
-  'choice-binary32.all-on.36',
-  'choice-binary32.all-on.39',
-  'choice-binary32.based.1',
-  'choice-binary32.based.10',
-  'choice-binary32.based.12',
-  'choice-binary32.based.2',
-  'choice-binary32.based.5',
-  'choice-binary32.strict.12',
-  'choice-binary32.strict.36',
-  'choice-binary32.strict.39',
-  'choice-hex-float32.all-on.4',
-  'choice-hex-float32.strict.4',
-  'choice-leading-zeros.length.both.95',
-  'choice-leading-zeros.length.zeros.95',
-  'choice-overflow.binary32.at-greatest.3',
-  'choice-overflow.binary32.at-greatest.4',
-  'choice-overflow.binary32.read.10',
-  'choice-overflow.binary32.read.3',
-  'choice-overflow.binary32.read.4',
-  'choice-overflow.binary32.read.5',
-  'choice-overflow.binary32.read.6',
-  'choice-overflow.binary32.read.9',
-  'choice-overflow.binary32.refuse-false.1',
-  'choice-overflow.binary32.refuse-false.2',
-  'choice-overflow.binary32.refused.10',
-  'choice-overflow.binary32.refused.3',
-  'choice-overflow.binary32.refused.4',
-  'choice-overflow.binary32.refused.5',
-  'choice-overflow.binary32.refused.6',
-  'choice-overflow.binary32.refused.9',
-  'choice-overflow.binary32.special-read.10',
-  'choice-overflow.binary32.special-read.3',
-  'choice-overflow.binary32.special-read.4',
-  'choice-overflow.binary32.special-read.5',
-  'choice-overflow.binary32.special-read.6',
-  'choice-overflow.binary32.special-read.9',
-  'choice-overflow.binary32.special-refused.10',
-  'choice-overflow.binary32.special-refused.3',
-  'choice-overflow.binary32.special-refused.4',
-  'choice-overflow.binary32.special-refused.5',
-  'choice-overflow.binary32.special-refused.6',
-  'choice-overflow.binary32.special-refused.9',
-  'choice-overflow.hex-float32.at-greatest.3',
-  'choice-overflow.hex-float32.at-greatest.4',
-  'choice-overflow.hex-float32.read.3',
-  'choice-overflow.hex-float32.read.4',
-  'choice-overflow.hex-float32.refuse-false.1',
-  'choice-overflow.hex-float32.refuse-false.2',
-  'choice-overflow.hex-float32.refused.3',
-  'choice-overflow.hex-float32.refused.4',
-  'choice-overflow.hex-float32.special-read.3',
-  'choice-overflow.hex-float32.special-read.4',
-  'choice-overflow.hex-float32.special-refused.3',
-  'choice-overflow.hex-float32.special-refused.4',
-];
+export const TWICE_ANSWERS: Readonly<Record<string, StatedAnswer>> = {
+  'at-a-bound.binary32.rounded.34': { refused: { constraint: 'max' } },
+  'at-a-bound.binary32.rounded.42': { refused: { constraint: 'min' } },
+  'at-a-bound.hex-float32.rounded.25': { refused: { constraint: 'max' } },
+  'choice-binary32.all-on.12': { accepted: '7f800000', written: '.inf' },
+  'choice-binary32.all-on.36': { accepted: '3f800000', written: '1' },
+  'choice-binary32.all-on.39': { accepted: '3f800002', written: '1.0000002' },
+  'choice-binary32.based.1': { accepted: '5d800000', written: '1152921500000000000' },
+  'choice-binary32.based.10': { accepted: '6a000000', written: '3.8685626e+25' },
+  'choice-binary32.based.12': { refused: { constraint: 'refuse_overflow' } },
+  'choice-binary32.based.2': { accepted: 'dd800000', written: '-1152921500000000000' },
+  'choice-binary32.based.5': { accepted: '6b800000', written: '3.0948501e+26' },
+  'choice-binary32.strict.12': { refused: { constraint: 'refuse_overflow' } },
+  'choice-binary32.strict.36': { accepted: '3f800000', written: '1' },
+  'choice-binary32.strict.39': { accepted: '3f800002', written: '1.0000002' },
+  'choice-hex-float32.all-on.4': { accepted: '3f800000' },
+  'choice-hex-float32.strict.4': { accepted: '3f800000' },
+  'choice-leading-zeros.length.both.95': { refused: { constraint: 'refuse_overflow' } },
+  'choice-leading-zeros.length.zeros.95': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.at-greatest.3': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.at-greatest.4': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.read.10': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.read.3': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.read.4': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.read.5': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.read.6': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.read.9': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.refuse-false.1': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.refuse-false.2': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.refused.10': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.refused.3': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.refused.4': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.refused.5': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.refused.6': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.refused.9': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.special-read.10': { accepted: 'ff800000', written: '-.inf' },
+  'choice-overflow.binary32.special-read.3': { accepted: '7f800000', written: '.inf' },
+  'choice-overflow.binary32.special-read.4': { accepted: 'ff800000', written: '-.inf' },
+  'choice-overflow.binary32.special-read.5': { accepted: '7f800000', written: '.inf' },
+  'choice-overflow.binary32.special-read.6': { accepted: 'ff800000', written: '-.inf' },
+  'choice-overflow.binary32.special-read.9': { accepted: '7f800000', written: '.inf' },
+  'choice-overflow.binary32.special-refused.10': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.special-refused.3': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.special-refused.4': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.special-refused.5': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.special-refused.6': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.binary32.special-refused.9': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.hex-float32.at-greatest.3': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.hex-float32.at-greatest.4': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.hex-float32.read.3': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.hex-float32.read.4': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.hex-float32.refuse-false.1': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.hex-float32.refuse-false.2': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.hex-float32.refused.3': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.hex-float32.refused.4': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.hex-float32.special-read.3': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.hex-float32.special-read.4': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.hex-float32.special-refused.3': { refused: { constraint: 'refuse_overflow' } },
+  'choice-overflow.hex-float32.special-refused.4': { refused: { constraint: 'refuse_overflow' } },
+};
+
+/** The ids of the cases this port rounds twice. */
+export const ROUNDED_TWICE: readonly string[] = Object.keys(TWICE_ANSWERS);
 
 export const DIFFERENCES: Differences = Object.fromEntries(
-  ROUNDED_TWICE.map((id) => [id, { why: BINARY32_TWICE, gives: GIVES[id] ?? [] }]),
+  ROUNDED_TWICE.map((id) => [id, { why: BINARY32_TWICE, gives: TWICE_ANSWERS[id] ?? {} }]),
 );
 
 /** The commit of the hub the figures of this adapter are of. */
-export const PIN = 'a1476efa76a7bf37fca745a7069417877eb5b840';
+export const PIN = 'a3ea33a89532cd6e36ad772f17572fb9a01da17c';
 
 /** The names of the listing the README states in prose alone, each with where. */
 export const UNTABLED: Readonly<Record<string, string>> = {
@@ -1507,15 +1524,15 @@ export const COUNTS: Counts = {
     'isValid(string)': 27_068,
     'isValidHexFloat(a range of a string)': 5_360,
     'isValidHexFloat(string)': 5_360,
-    isWritable: 8_262,
+    isWritable: 8_272,
     'isWritable again': 2_422,
-    isWritableParts: 1_170,
+    isWritableParts: 1_172,
     isWritableSafeInteger: 2_146,
     'isWritableSafeInteger again': 794,
     isWritableString: 16_973,
     numberFormToBigInt: 1_068,
     numberFormToDecimal: 1_226,
-    numberGrammar: 60,
+    numberGrammar: 2_628,
     numberOptionViolations: 10_004,
     'parse(a range of a string)': 10_095,
     'parse(string)': 10_095,
@@ -1527,7 +1544,7 @@ export const COUNTS: Counts = {
     rationalFormat: 20,
     'read again': 1_370,
     'read again, nothing read': 159,
-    'read back': 3_227,
+    'read back': 3_232,
     'read(a range of a string)': 16_973,
     'read(string)': 16_973,
     'readHexFloat(a range of a string)': 5_360,
@@ -1562,9 +1579,9 @@ export const COUNTS: Counts = {
     'tryReadValue(string)': 6_478,
     'tryScan(a range of a string)': 6_585,
     'tryScan(string)': 6_585,
-    write: 9_139,
+    write: 9_149,
     'write again': 2_422,
-    writeParts: 1_170,
+    writeParts: 1_172,
     writeSafeInteger: 2_146,
     'writeSafeInteger again': 794,
     writeString: 16_973,

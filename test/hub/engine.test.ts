@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import {
   alteredText,
@@ -19,6 +19,8 @@ import {
   differenceFault,
   type Run,
   type Adapter,
+  type DifferenceFound,
+  restatedCase,
   breaks,
   lengthBound,
   readmeFaults,
@@ -50,11 +52,16 @@ import {
   partnersOf,
   plantedAdapter,
   rangedReadProof,
+  readExpected,
+  REQUIRE,
   refusalFieldsProof,
+  statedOnFaults,
+  uncasedFaults,
   type PortRefusal,
   type RefusalKind,
   reportLine,
   requiredOf,
+  liftedOptions,
   spellingOutOfBounds,
   walk,
   WalkFault,
@@ -97,7 +104,7 @@ class ToyError extends Error {
   readonly caller?: 'read' | 'write';
   constructor(refused: Refused, caller?: 'read' | 'write') {
     super(`refused for ${refused.name}`);
-    REFUSED.set(this, refused);
+    REFUSED.set(this, Object.freeze({ ...refused }));
     if (caller !== undefined) this.caller = caller;
     if (refused.index !== undefined) this.index = refused.index;
     if (refused.count !== undefined) this.count = refused.count;
@@ -342,6 +349,7 @@ function tagFormat(
   options: { minLength?: number; maxLength?: number; refuse?: Refuse; writeRefuse?: Refuse } = {},
 ) {
   const maxLength = options.maxLength ?? 8;
+  if (maxLength > 64) throw new ToyOptionsError('max_length is past its ceiling');
   const minLength = options.minLength ?? 0;
   const refuse = options.refuse ?? LIBRARY;
   const writeRefuse = options.writeRefuse ?? LIBRARY;
@@ -394,15 +402,25 @@ function tagGrammar(options: { minLength?: number; maxLength?: number } = {}) {
  * `max_length` counts the text read; a write judges the text it writes, its length first.
  */
 function wideFormat(
-  options: { maxLength?: number; max?: bigint; refuse?: Refuse; writeRefuse?: Refuse } = {},
+  options: {
+    maxLength?: number;
+    maxDigits?: number;
+    max?: bigint;
+    refuse?: Refuse;
+    writeRefuse?: Refuse;
+  } = {},
 ) {
   const maxLength = options.maxLength ?? 8;
+  if (maxLength > 64) throw new ToyOptionsError('max_length is past its ceiling');
   const refuse = options.refuse ?? LIBRARY;
   const writeRefuse = options.writeRefuse ?? LIBRARY;
   const judge = (digits: string): Refused | undefined => {
     const length = Array.from(digits).length;
     if (length > maxLength) {
       return { kind: 'constraint', name: 'MAX_LENGTH', count: length, bound: maxLength };
+    }
+    if (options.maxDigits !== undefined && digits.length > options.maxDigits) {
+      return { kind: 'syntax', name: 'DIGIT', index: options.maxDigits };
     }
     if (options.max !== undefined && BigInt(digits) > options.max) {
       return { kind: 'constraint', name: 'MAX' };
@@ -427,7 +445,20 @@ function wideFormat(
       const units = Array.from(part).slice(0, at).join('');
       const index =
         typeof text === 'string' ? units.length : new TextEncoder().encode(units).length;
-      throw refuse({ kind: 'syntax', name: 'DIGIT', index: from + index });
+      const refused = refuse({ kind: 'syntax', name: 'DIGIT', index: from + index });
+      // A letter is read as a tag would read it: the library's refusal holds the tag's as its
+      // cause, of a reason of another format.
+      const letter = /[a-z]/u.test(Array.from(part)[at] ?? '');
+      if (refuse === LIBRARY && letter) {
+        Object.defineProperty(refused, 'cause', {
+          value: new ToyError({ kind: 'syntax', name: 'LETTER', index: from + index }),
+        });
+      }
+      throw refused;
+    }
+    const run = (match[1] ?? '').length;
+    if (options.maxDigits !== undefined && run > options.maxDigits) {
+      throw refuse({ kind: 'syntax', name: 'DIGIT', index: from + options.maxDigits });
     }
     const digits = `${match[1] ?? ''}${'000'.repeat((match[2] ?? '').length)}`;
     if (options.max !== undefined && BigInt(digits) > options.max) {
@@ -469,7 +500,8 @@ function flagFormat() {
   return Object.freeze({
     read: (text: string | Uint8Array, from?: number, to?: number) =>
       recorded(parseFlag, text, from, to),
-    write: (held: boolean) => recorded(writeFlag, held),
+    // A member of the name of the export it calls, so the entry is tallied by the export's name.
+    writeFlag: (held: boolean) => recorded(writeFlag, held),
     isWritable: (held: boolean) => recorded(isFlagWritable, held),
   });
 }
@@ -706,7 +738,7 @@ const WORD: FormatAdapter = {
 
 const WIDE: FormatAdapter = {
   listing: {
-    options: ['max_length', 'max'],
+    options: ['max_length', 'max', 'max_digits'],
     reasons: { DIGIT: true, EMPTY: false },
     constraints: ['max_length', 'max'],
     textConstraints: ['max_length'],
@@ -718,9 +750,13 @@ const WIDE: FormatAdapter = {
     recorded(wideFormat, {
       ...(typeof options.max_length === 'number' ? { maxLength: options.max_length } : {}),
       ...(typeof options.max === 'number' ? { max: BigInt(options.max) } : {}),
+      ...(typeof options.max_digits === 'number' ? { maxDigits: options.max_digits } : {}),
       ...(caller ? { refuse: CALLER, writeRefuse: CALLER_WRITE } : {}),
     }),
   optionsRefusal: ToyOptionsError,
+  // The run of digits a text writes, before its `k`s; a value's text has none.
+  digitRun: (option, text) =>
+    option === 'max_digits' ? (/^[0-9]*/u.exec(text)?.[0] ?? '').length : undefined,
   reads: [{ name: 'read', kind: 'raising' }],
   writes: [{ name: 'write', args: (_fields, held) => [held] }],
   refusal: refusalOf,
@@ -751,7 +787,7 @@ const FLAG: FormatAdapter = {
   reads: [{ name: 'read', kind: 'raising', exported: 'parseFlag' }],
   writes: [
     {
-      name: 'write',
+      name: 'writeFlag',
       check: 'isWritable',
       args: (_fields, held) => [held],
       exported: 'writeFlag',
@@ -802,7 +838,7 @@ No option of this library is a writer's.
 
 | Option | Of | Reason |
 |---|---|---|
-| \`max_digits\` | \`tenths\` | \`DIGIT\` |
+| \`max_digits\` | \`tenths\`, \`wide\` | \`DIGIT\` |
 
 ## The bounds of a text's exact value
 
@@ -871,7 +907,7 @@ A read again of \`tenths\` sets \`max_length\` to 64.
 | \`max_length\` | \`wide\` | a text of that length |
 | \`max\` | \`tenths\`, \`wide\` | a count at most this |
 | \`step_tenths\` | \`tenths\` | a count a multiple of this many tenths |
-| \`max_digits\` | \`tenths\` | a count of at most this many digits |
+| \`max_digits\` | \`tenths\`, \`wide\` | a count of at most this many digits |
 `;
 
 type Raw = Readonly<Record<string, Json>>;
@@ -944,8 +980,16 @@ const WIDES: readonly Raw[] = [
     accepted: { digits: '9999999000' },
     written: '9999999000',
   },
-  // written between them, and not set: the refused write alone.
+  // written between them, and not set: the format at the ceiling writes it, as the default is
+  // itself a bound.
   { input: '9999999k', accepted: { digits: '9999999000' }, written: '9999999000' },
+  // written past two bounds the case sets: the format with both lifted writes it.
+  {
+    input: '99k',
+    options: { max_length: 4, max_digits: 3 },
+    accepted: { digits: '99000' },
+    written: '99000',
+  },
   // refused by a constraint, and written again longer than the default: the bare format at the
   // ceiling writes it, so the refusal due is the case's.
   { input: '9999999k', options: { max_length: 16, max: 5 }, refused: { constraint: 'max' } },
@@ -1045,15 +1089,15 @@ const ASKED: Readonly<Record<string, number>> = {
   isWritableString: 56,
   judge: 14,
   'read again': 8,
-  'read back': 14,
-  'read(UTF-8)': 77,
-  'read(a range of UTF-8)': 77,
-  'read(a range of a string)': 89,
+  'read back': 16,
+  'read(UTF-8)': 79,
+  'read(a range of UTF-8)': 79,
+  'read(a range of a string)': 91,
   'read(a range of octets)': 7,
-  'read(a view of UTF-8)': 77,
+  'read(a view of UTF-8)': 79,
   'read(a view of octets)': 7,
   'read(octets)': 7,
-  'read(string)': 89,
+  'read(string)': 91,
   'readAt(UTF-8)': 56,
   'readAt(a range of UTF-8)': 56,
   'readAt(a range of a string)': 56,
@@ -1085,7 +1129,7 @@ const ASKED: Readonly<Record<string, number>> = {
   'why(a view of octets)': 6,
   'why(octets)': 6,
   'why(string)': 56,
-  write: 70,
+  write: 74,
   'write again': 17,
   writeParts: 44,
   'writeParts again': 13,
@@ -1094,7 +1138,7 @@ const ASKED: Readonly<Record<string, number>> = {
   writeFlag: 2,
   isFlagWritable: 2,
   'isWritableString(a range of a string)': 56,
-  'read(a Buffer)': 16,
+  'read(a Buffer)': 18,
   'readFrom(UTF-8)': 56,
   'readFrom(a range of UTF-8)': 56,
   'readFrom(a range of a string)': 56,
@@ -1131,7 +1175,7 @@ const ASKED: Readonly<Record<string, number>> = {
   'written past the ceiling': 1,
 };
 
-const COUNTS: Counts = { run: 58, skipped: {}, asked: ASKED };
+const COUNTS: Counts = { run: 59, skipped: {}, asked: ASKED };
 
 /** The made-up library's package: what an index of its would export. */
 const PACKAGE = {
@@ -1166,7 +1210,27 @@ const ADAPTER: Adapter = {
   counts: COUNTS,
   limitBounds: (_format, limit) => (limit === 'RANGE' ? [LIMIT] : []),
   pin: TOY_PIN,
-  refusalFields: { index: 'figure', count: 'figure', bound: 'figure', caller: 'name' },
+  // The toy's suite refuses no text for these, which a port's own tests would hold.
+  uncased: {
+    tenths: { min_length: 'no case of tenths is shorter than its least length' },
+    wide: { max_length: 'no case of wide is longer than its greatest length' },
+  },
+  refusalFields: {
+    index: 'figure',
+    count: 'figure',
+    bound: 'figure',
+    caller: 'name',
+    // The getter of what it refuses for, read through the prototype.
+    refused: {
+      record: {
+        kind: { names: ['syntax', 'constraint', 'limit', 'unwritable'] },
+        name: 'name',
+        index: 'figure',
+        count: 'figure',
+        bound: 'figure',
+      },
+    },
+  },
 };
 
 describeHubSuite(ADAPTER);
@@ -1290,8 +1354,9 @@ function opened(adapter: Adapter = ADAPTER, directory: string = CASES): Hub {
 const HUB = opened();
 const ALL = HUB.suite.files.flatMap((file) => file.cases);
 
-function byId(id: string): HubCase {
-  const c = ALL.find((o) => o.id === id);
+function byId(id: string, hub?: Hub): HubCase {
+  const all = hub === undefined ? ALL : hub.suite.files.flatMap((file) => file.cases);
+  const c = all.find((o) => o.id === id);
   if (c === undefined) throw new Error(`no case ${id}`);
   return c;
 }
@@ -1559,7 +1624,14 @@ describe('the reader of a made-up library', () => {
       bound: 'max_digits',
       set: false,
       expected: { kind: 'syntax', name: 'DIGIT', count: 'absent' },
+      broken: [{ bound: 'max_digits', set: false }],
     });
+    // A run of digits bounded by its default is lifted by no option: the refused write alone.
+    const defaultedSpelling = spellingOutOfBounds(defaulted, c);
+    expect(
+      defaultedSpelling === undefined ? 'none' : liftedOptions(defaulted, c, defaultedSpelling),
+    ).toBeUndefined();
+    expect(requiredOf(defaulted, c)).not.toContain('read back');
     const limited: Hub = {
       ...defaulted,
       readme: {
@@ -2622,8 +2694,8 @@ describe("a hub's README, read inside the entry point every test opens a hub by"
     expect(
       faultsOf(
         README.replace(
-          '| `max_digits` | `tenths` | `DIGIT` |',
-          '| `max_digits` | `tenths` | `DIG` |',
+          '| `max_digits` | `tenths`, `wide` | `DIGIT` |',
+          '| `max_digits` | `tenths`, `wide` | `DIG` |',
         ),
       ),
     ).toContain('its reason of a run of digits DIG is no reason of tenths');
@@ -2644,17 +2716,17 @@ describe("a hub's README, read inside the entry point every test opens a hub by"
         "its writer's option zz is no option of tenths",
       ],
       [
-        '| `max_digits` | `tenths` | `DIGIT` |',
+        '| `max_digits` | `tenths`, `wide` | `DIGIT` |',
         '| `max_digits` | `tag` | `LETTER` |',
         'its bound of a run of digits max_digits is no option of tag',
       ],
       [
-        '| `max_digits` | `tenths` | `DIGIT` |',
-        '| `max_digits` | `tenths` | `NOPE` |',
+        '| `max_digits` | `tenths`, `wide` | `DIGIT` |',
+        '| `max_digits` | `tenths`, `wide` | `NOPE` |',
         'its reason of a run of digits NOPE is no reason of tenths',
       ],
       [
-        '| `max_digits` | `tenths` | `DIGIT` |',
+        '| `max_digits` | `tenths`, `wide` | `DIGIT` |',
         '| `max_digits` | `nope` | `DIGIT` |',
         'its table The bounds of a run of digits names the format nope',
       ],
@@ -2810,7 +2882,7 @@ describe("the suite's line", () => {
     for (const file of HUB.suite.files)
       judgeFile(declared, file, judgedCases(declared, file, run), run);
     expect(reportLine(declared, run, 0)).toBe(
-      `ltr8-toy's suite at ${CASES}, at ${TOY_PIN}: 7 files, 51 cases run, 51 passed, 0 failed, 0 listed as ` +
+      `ltr8-toy's suite at ${CASES}, at ${TOY_PIN}: 7 files, 52 cases run, 52 passed, 0 failed, 0 listed as ` +
         'differences, 7 skipped (tagged 7), 0 faults, declaring of an answer count, taking no ' +
         "caller's refusal flag, size, tag (tagGrammar), word",
     );
@@ -3291,8 +3363,8 @@ describe('the faults of a README row and of a member, each by a plant of its own
       join(
         hubOf(
           README.replace(
-            '| `max_digits` | `tenths` | `DIGIT` |',
-            '| `max_digits` | `tenths` | `DIGIT`, `EMPTY` |',
+            '| `max_digits` | `tenths`, `wide` | `DIGIT` |',
+            '| `max_digits` | `tenths`, `wide` | `DIGIT`, `EMPTY` |',
           ),
         ),
         'conformance',
@@ -3327,6 +3399,12 @@ describe('the round mutants, each turned into a test', () => {
     expect(boundOf('1 to x.5')).toBeUndefined();
     expect(boundOf('9 to 1')).toBeUndefined();
     expect(boundOf('2^8 - 1')).toEqual({ low: 255n, high: 255n });
+    expect(boundOf('2^63 - 2')).toEqual({ low: 2n ** 63n - 2n, high: 2n ** 63n - 2n });
+    expect(boundOf('-2^31 to 2^31 + 1,000')).toEqual({
+      low: -(2n ** 31n),
+      high: 2n ** 31n + 1000n,
+    });
+    expect(boundOf('2^8 - x')).toBeUndefined();
   });
 
   it('faults a name placed that the listing lacks, and one a table states', () => {
@@ -3402,21 +3480,36 @@ describe('the round mutants, each turned into a test', () => {
 
   it('names what the reader does not ask, line by line', () => {
     expect(adapterNotes(HUB)).toEqual([
-      'tenths: no value is read again for its constraints on the text, min_length',
+      'tenths: of its 9 refusals asked again of the text altered, 2 are accepted so, and their messages are compared with none',
+      "tenths: a caller's refusal keeps nothing the library handed it, and none is held",
+      "tenths: the octets about a range are around's, as UTF-8, so a read that decodes all it is given is not found",
+      "tenths: octets are asked as a Uint8Array alone, and no other form of the host's",
+      "tenths: no value is read again for its constraints on the text, max_length (of the text, by the README's tables), min_length (of the text, by the README's tables)",
       'tenths: readFrom takes from alone, and no to is planted',
       'tenths: readTo takes to alone, and no from is planted',
+      "tag: a caller's refusal keeps nothing the library handed it, and none is held",
       'tag: reads no octets',
-      'tag: no value is read again for its constraints on the text, min_length, max_length',
+      "tag: no value is read again for its constraints on the text, min_length (of the text, by the README's tables), max_length (of the text, by the README's tables)",
       "tag (tagGrammar): takes no caller's refusal",
       'tag (tagGrammar): reads no octets',
-      'tag (tagGrammar): no value is read again for its constraints on the text, min_length, max_length',
+      "tag (tagGrammar): no value is read again for its constraints on the text, min_length (of the text, by the README's tables), max_length (of the text, by the README's tables)",
       "word: takes no caller's refusal",
-      'wide: no value is read again for its constraints on the text, max_length',
+      'wide: states it writes values, and no case holds one',
+      "wide: reads again with the case's options and no figure of its own; a figure the README gives the read again is held to no adapter",
+      "wide: a caller's refusal keeps nothing the library handed it, and none is held",
+      "wide: no value is read again for its constraints on the text, max_length (of the text, by the README's tables)",
+      'flag: states it writes values, and no case holds one',
       "flag: takes no caller's refusal",
+      "size: the octets about a range are around's, as UTF-8, so a read that decodes all it is given is not found",
+      "size: octets are asked as a Uint8Array alone, and no other form of the host's",
       "size: takes no caller's refusal",
       'size: reads no strings',
       "the export ToyError is set aside: the class of the library's refusals, which the adapter's refusal reads",
       'the export ToyOptionsError is set aside: the class of options refused, which optionsRefusal names',
+      'tenths: min_length is stated by no case: no case of tenths is shorter than its least length',
+      'wide: max_length is stated by no case: no case of wide is longer than its greatest length',
+      "the refusal's field refused holds a frozen record of kind (one of its own names, syntax or constraint or limit or unwritable), name (a name), index (a figure), count (a figure), bound (a figure)",
+      'the stack is read for one refusal a case, of the 33 cases that refuse',
       "the limit RANGE of tenths states one end, 2147483647: a negative case of it is held to the adapter's figure",
     ]);
     const more = withTenths({
@@ -3515,6 +3608,18 @@ describe("the survivors of the round's mutants, each made a test", () => {
     expect(judgeCase({ ...HUB, adapter: planted }, byId('tenths-reads.7')).join('\n')).toContain(
       'holds bound, a bound that holds a string',
     );
+    // A bound of figures, nested and held twice, holds no string.
+    const shared = { low: 1, high: 2n };
+    const figures = plantedAdapter(bounded, 'tenths', (made) =>
+      withMember(
+        made,
+        'read',
+        refusingWith(() => ({ bound: { at: 5, ends: [shared, shared], flag: true } })),
+      ),
+    );
+    expect(
+      judgeCase({ ...HUB, adapter: figures }, byId('tenths-reads.7')).join('\n'),
+    ).not.toContain('a bound that holds a string');
   });
 
   it('alters the last letter or digit after the index, and no text it cannot', () => {
@@ -3523,5 +3628,1233 @@ describe("the survivors of the round's mutants, each made a test", () => {
     expect(alteredText('ab', 0)).toBe('ac');
     expect(alteredText('a9', 0)).toBe('a0');
     expect(alteredText('a.', 0)).toBeUndefined();
+  });
+});
+
+// ── the round of 2026-12-29 ────────────────────────────────────────────────────────────────
+
+/** A member whose library refusal is `make` of the one its original throws and of the text. */
+function refusingAs(make: (thrown: ToyError, text: string) => Error) {
+  return (original: (...args: unknown[]) => unknown) =>
+    (...args: unknown[]) => {
+      try {
+        return original(...args);
+      } catch (thrown) {
+        if (!(thrown instanceof ToyError) || thrown.caller !== undefined) throw thrown;
+        const given = args[0];
+        const text =
+          typeof given === 'string' ? given : new TextDecoder().decode(given as Uint8Array);
+        throw make(thrown, text);
+      }
+    };
+}
+
+/** The differences of `id` where tenths' read refuses as `make`, the adapter's fields `more`. */
+function leaking(
+  id: string,
+  make: (thrown: ToyError, text: string) => Error,
+  more: Adapter['refusalFields'] = {},
+): string {
+  const adapter = plantedAdapter(
+    { ...ADAPTER, refusalFields: { ...ADAPTER.refusalFields, ...more } },
+    'tenths',
+    (made) => withMember(made, 'read', refusingAs(make)),
+  );
+  return judgeCase({ ...HUB, adapter }, byId(id)).join('\n');
+}
+
+/** The refusal `thrown` with a prototype of `members` over its own. */
+function overPrototype(thrown: ToyError, members: PropertyDescriptorMap): ToyError {
+  const proto = Object.create(Object.getPrototypeOf(thrown) as object, members) as object;
+  return Object.setPrototypeOf(thrown, proto) as ToyError;
+}
+
+/** A refusal that keeps the text in a private field, behind a getter. */
+class KeepingError extends ToyError {
+  readonly #text: string;
+  constructor(thrown: ToyError, text: string) {
+    super(thrown.refused);
+    this.#text = text;
+  }
+
+  get text(): string {
+    return this.#text;
+  }
+}
+
+/** A refusal that has a method of an argument, which the reader does not call. */
+class QuotingError extends ToyError {
+  quote(text: string): string {
+    return `"${text}"`;
+  }
+}
+
+/** The stack of `thrown` set to `stack`. */
+function withStack(thrown: ToyError, stack: string): ToyError {
+  Object.defineProperty(thrown, 'stack', { value: stack, configurable: true, writable: true });
+  return thrown;
+}
+
+describe("a refusal's prototypes and stack, which hold nothing of the input", () => {
+  it('fails an accessor or a method of no argument of a prototype the adapter lists not', () => {
+    const getter = (t: string) => ({ text: { get: () => t } });
+    expect(leaking('tenths-reads.7', (e, t) => overPrototype(e, getter(t)))).toContain(
+      'holds the field text, which the adapter lists for no refusal',
+    );
+    expect(
+      leaking('tenths-reads.7', (e, t) => overPrototype(e, { input: { value: () => t } })),
+    ).toContain('holds the field input, which the adapter lists for no refusal');
+    expect(leaking('tenths-reads.7', (e, t) => new KeepingError(e, t))).toContain(
+      'holds the field text, which the adapter lists for no refusal',
+    );
+  });
+
+  it('holds what an accessor or a method answers by the kind the adapter lists', () => {
+    const getter = (t: string) => ({ text: { get: () => `at ${t}` } });
+    expect(
+      leaking('tenths-reads.8', (e, t) => overPrototype(e, getter(t)), { text: 'words' }),
+    ).toContain('text holds the whole text');
+    expect(
+      leaking('tenths-reads.8', (e, t) => overPrototype(e, { input: { value: () => t } }), {
+        input: 'figure',
+      }),
+    ).toContain('holds input of string, which is no figure');
+    // Of fixed words, both pass.
+    expect(
+      leaking('tenths-reads.8', (e) => overPrototype(e, { text: { get: () => 'fixed' } }), {
+        text: 'words',
+      }),
+    ).toBe('');
+  });
+
+  it('calls no method of an argument, and names it in the notes', () => {
+    expect(leaking('tenths-reads.7', (e) => new QuotingError(e.refused))).toBe('');
+    const adapter = plantedAdapter(ADAPTER, 'tenths', (made) =>
+      withMember(
+        made,
+        'read',
+        refusingAs((e) => new QuotingError(e.refused)),
+      ),
+    );
+    expect(adapterNotes({ ...HUB, adapter })).toContain(
+      "the refusal's method QuotingError.quote takes arguments, and is not called",
+    );
+    expect(adapterNotes(HUB).join('\n')).not.toContain('takes arguments');
+  });
+
+  it('fails a stack that is not the name and the message, then frames that hold nothing', () => {
+    expect(leaking('tenths-reads.8', (e, t) => withStack(e, t))).toContain(
+      'stack does not begin with its name and its message',
+    );
+    const head = (e: ToyError) => `${e.name}: ${e.message}`;
+    expect(leaking('tenths-reads.8', (e, t) => withStack(e, `${head(e)}\n${t}`))).toContain(
+      'stack holds a line that is no frame',
+    );
+    const framed = leaking('tenths-reads.8', (e, t) =>
+      withStack(e, `${head(e)}\n    at x${t} (file:///x.js:1:2)`),
+    );
+    expect(framed).toContain('stack holds a character of the text outside printable ASCII');
+    expect(framed).toContain('stack holds the whole text');
+    // A frame's place holds what the checkout's path holds, and is not judged.
+    expect(
+      leaking('tenths-reads.8', (e, t) =>
+        withStack(e, `${head(e)}\n    at read (file:///${t}:1:2)`),
+      ),
+    ).toBe('');
+    // The text of names alone may be a name of the code, and its whole is not judged in a frame.
+    expect(
+      leaking('tenths-reads.14', (e, t) => withStack(e, `${head(e)}\n    at x.${t} (x.js:1:2)`)),
+    ).toBe('');
+    expect(leaking('tenths-reads.14', (e, t) => withStack(e, `${head(e)}\n${t}`))).toContain(
+      'stack holds a line that is no frame',
+    );
+    expect(leaking('tenths-reads.8', (e) => withStack(e, head(e)))).toBe('');
+    expect(leaking('tenths-reads.8', (e) => withStack(e, 7 as unknown as string))).toContain(
+      'holds a stack of number',
+    );
+  });
+});
+
+describe("a refusal's field of a name and of words", () => {
+  it('fails a name the README lists not, and words that hold the text', () => {
+    expect(
+      leaking('tenths-reads.14', (e, t) => Object.assign(e, { named: t }), { named: 'name' }),
+    ).toContain('holds named, which is no name the README lists');
+    expect(
+      leaking('tenths-reads.14', (e) => Object.assign(e, { named: 'TRAILING' }), { named: 'name' }),
+    ).toBe('');
+    expect(
+      leaking('tenths-reads.14', (e, t) => Object.assign(e, { note: `at ${t}` }), {
+        note: 'words',
+      }),
+    ).toContain('note holds the whole text');
+    expect(
+      leaking('tenths-reads.8', (e, t) => Object.assign(e, { note: `at ${t.slice(-2)}` }), {
+        note: 'words',
+      }),
+    ).toContain('note holds a character of the text outside printable ASCII');
+    expect(
+      leaking('tenths-reads.14', (e) => Object.assign(e, { note: 7 }), { note: 'words' }),
+    ).toContain('holds note of number, which is no words');
+  });
+});
+
+describe("a refusal's field of a record, and of the library's own names", () => {
+  const violation = {
+    violation: {
+      record: { rule: { names: ['RULE_1', 'RULE_2'] }, index: 'figure', message: 'words' },
+    },
+  } as const;
+  const holding = (id: string, held: (text: string) => unknown) =>
+    leaking(id, (e, t) => Object.assign(e, { violation: held(t) }), violation);
+
+  it('passes a frozen record of the fields stated, each held by its kind', () => {
+    expect(
+      holding('tenths-reads.14', () => Object.freeze({ rule: 'RULE_2', index: 2, message: 'no' })),
+    ).toBe('');
+    expect(holding('tenths-reads.14', () => undefined)).toBe('');
+  });
+
+  it('fails a record not frozen, a field beyond those stated, and a field off its kind', () => {
+    expect(holding('tenths-reads.14', () => ({ rule: 'RULE_1' }))).toContain(
+      'holds violation, a record that is not frozen',
+    );
+    expect(holding('tenths-reads.14', (t) => Object.freeze({ rule: 'RULE_1', text: t }))).toContain(
+      'holds the field violation.text, which the adapter lists for no refusal',
+    );
+    expect(holding('tenths-reads.14', (t) => Object.freeze({ rule: t }))).toContain(
+      'holds violation.rule, which is none of the names the adapter states of it',
+    );
+    expect(holding('tenths-reads.14', (t) => Object.freeze({ message: `at ${t}` }))).toContain(
+      'violation.message holds the whole text',
+    );
+    expect(holding('tenths-reads.14', (t) => t)).toContain(
+      'holds violation of string, which is no record',
+    );
+    expect(holding('tenths-reads.14', () => [1])).toContain(
+      'holds violation of object, which is no record',
+    );
+  });
+
+  it('names each in the notes', () => {
+    const notes = adapterNotes({
+      ...HUB,
+      adapter: { ...ADAPTER, refusalFields: { ...ADAPTER.refusalFields, ...violation } },
+    });
+    expect(notes).toContain(
+      "the refusal's field violation holds a frozen record of rule (one of its own names, " +
+        'RULE_1 or RULE_2), index (a figure), message (a words)',
+    );
+  });
+});
+
+describe("a refusal's cause of another format", () => {
+  it("is held to the names of every format, and the refusal to its own format's", () => {
+    // wides.8 is refused for DIGIT at the letter, its cause tag's LETTER.
+    const c = byId('wides.8');
+    expect(c.input).toBe('1x');
+    const read = (WIDE.make(undefined, false) as { read: (t: string) => unknown }).read;
+    let thrown: unknown;
+    try {
+      read('1x');
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as Error).cause).toBeInstanceOf(ToyError);
+    expect(judgeCase(HUB, c)).toEqual([]);
+    const reasoned = (name: string) => (e: ToyError) =>
+      Object.assign(e, { cause: new ToyError({ kind: 'syntax', name, index: 0 }) });
+    // A cause of no format's reason.
+    expect(leaking('tenths-reads.14', reasoned('NOPE'))).toContain(
+      "tenthsFormat.read(string)'s cause's refusal holds refused.name, which is no name the README lists",
+    );
+    expect(leaking('tenths-reads.14', reasoned('LETTER'))).toBe('');
+    // The refusal itself, of another format's reason.
+    expect(
+      leaking('tenths-reads.14', (e) => new ToyError({ ...e.refused, name: 'LETTER' })),
+    ).toContain(
+      "tenthsFormat.read(string)'s refusal holds refused.name, which is no name the README lists",
+    );
+  });
+});
+
+describe("a refusal's cause", () => {
+  it("is admitted where it is the library's refusal, held as the refusal is, and in turn", () => {
+    expect(
+      leaking('tenths-reads.14', (e) => Object.assign(e, { cause: new Error('the host') })),
+    ).toContain('holds a cause that is no refusal of the library');
+    expect(leaking('tenths-reads.14', (e) => Object.assign(e, { cause: 'x' }))).toContain(
+      'holds a cause that is no refusal of the library',
+    );
+    expect(leaking('tenths-reads.14', (e) => Object.assign(e, { cause: e }))).toContain(
+      'holds a cause that is no refusal of the library',
+    );
+    const inner = (e: ToyError) => new ToyError(e.refused);
+    expect(leaking('tenths-reads.14', (e) => Object.assign(e, { cause: inner(e) }))).toBe('');
+    const leaky = (e: ToyError, t: string) =>
+      Object.assign(new ToyError(e.refused), { message: `refused ${t}` });
+    expect(
+      leaking('tenths-reads.14', (e, t) => Object.assign(e, { cause: leaky(e, t) })),
+    ).toContain("tenthsFormat.read(string)'s cause's refusal message holds the whole text");
+    const chained = leaking('tenths-reads.14', (e, t) =>
+      Object.assign(e, { cause: Object.assign(inner(e), { cause: leaky(e, t) }) }),
+    );
+    expect(chained).toContain(
+      "tenthsFormat.read(string)'s cause's cause's refusal message holds the whole text",
+    );
+    // The cause's message is held to the cause of the refusal of the text altered.
+    expect(
+      leaking('tenths-reads.21', (e, t) =>
+        Object.assign(e, {
+          cause: Object.assign(inner(e), { message: `refused near ${t.slice(-1)}` }),
+        }),
+      ),
+    ).toContain("cause's refusal message changes with the text where the refusal does not");
+  });
+});
+
+describe('a library throw that is no refusal, listed as a difference', () => {
+  it('fails, whatever the difference states, and a refusal of options listed differs', () => {
+    const boom = plantedAdapter(ADAPTER, 'tenths', (made) =>
+      withMember(made, 'read', () => () => {
+        throw new Error('boom');
+      }),
+    );
+    const differing = (planted: Adapter, id: string) => {
+      const gives = judgeCase(opened(planted), byId(id));
+      expect(gives.length).toBeGreaterThan(0);
+      const hub = opened({ ...planted, differences: { [id]: { why: 'the issue', gives } } });
+      const file = hub.suite.files.find((f) => f.cases.some((c) => c.id === id));
+      if (file === undefined) throw new Error(`no file of ${id}`);
+      const run = newRun();
+      const said = judgeFile(hub, file, judgedCases(hub, file, run), run);
+      return { said: said.filter((line) => line.startsWith(`${id}: `)), run };
+    };
+    const thrown = differing(boom, 'tenths-reads.1');
+    expect(thrown.said.join('\n')).toContain(
+      'ends abnormally, or throws what is no refusal, which is never a difference',
+    );
+    expect(thrown.run.differing).toBe(0);
+    // A library refusal of another reason is an answer a case states, and may be listed.
+    const other = plantedAdapter(ADAPTER, 'tenths', (made) =>
+      withMember(made, 'read', () => () => {
+        throw new ToyError({ kind: 'syntax', name: 'DIGIT', index: 0 });
+      }),
+    );
+    expect(differing(other, 'tenths-reads.1').run.differing).toBe(1);
+    // So is a refusal of options of a case that makes a format.
+    const refusing: Adapter = {
+      ...ADAPTER,
+      formats: {
+        ...ADAPTER.formats,
+        tenths: {
+          ...TENTHS,
+          make: (options, caller) => {
+            if (options?.max_length === undefined) throw new ToyOptionsError('planted');
+            return TENTHS.make(options, caller);
+          },
+        },
+      },
+    };
+    const options = differing(refusing, 'tenths-reads.1');
+    expect(judgeCase(opened(refusing), byId('tenths-reads.1')).join('\n')).toContain(
+      'tenthsFormat refused the options: ToyOptionsError: planted, and the case makes a format',
+    );
+    expect(options.run.differing).toBe(1);
+  });
+});
+
+describe('the checks of round 2 that no plant held', () => {
+  it('fails a text written that reads back refused', () => {
+    // `7.5` is written `7`, which the read back alone reads.
+    const c = byId('tenths-reads.2');
+    const said = plantedIn('tenths-reads.2', 'read', (original) => (...args: unknown[]) => {
+      if (args[0] === c.written) throw new ToyError({ kind: 'syntax', name: 'DIGIT', index: 0 });
+      return original(...args);
+    });
+    expect(said.join('\n')).toContain('the text written was read back: refused with');
+  });
+
+  it("finds the ranged write of a text that the ranged proof's plant does not move", () => {
+    // About no text, a range is the whole: no plant of a range differs, and each is named.
+    const bare = withTenths({ around: { before: '', after: '' } });
+    expect(rangedReadProof(bare, bare.adapter, 'tenths')).toContain(
+      'writeString to its start, of a string',
+    );
+  });
+
+  it("finds an options refusal whose class is Error, which the proof's plant of Error is", () => {
+    const loose = withTenths({
+      optionsRefusal: Error,
+      make: (options, caller) => {
+        try {
+          return TENTHS.make(options, caller);
+        } catch (thrown) {
+          if (thrown instanceof ToyOptionsError) throw new Error('refused', { cause: thrown });
+          throw thrown;
+        }
+      },
+    });
+    expect(optionsRefusalProof(loose, loose.adapter, 'tenths')).toEqual([
+      'an Error, of tenths-reads.26',
+    ]);
+  });
+});
+
+describe("a limit's end, of a bound of two ends", () => {
+  const twoEnds = README.replace('| 2^31 - 1 |', '| -2^31 to 2^31 - 1 |');
+  it("is the sign's where the adapter states none, and either end the adapter states", () => {
+    const root = hubOf(twoEnds);
+    const seen: HubCase[] = [];
+    const at = (figures: readonly (number | bigint)[]) => {
+      const adapter: Adapter = {
+        ...ADAPTER,
+        limitBounds: (_format, _limit, _negative, c) => {
+          seen.push(c);
+          return figures;
+        },
+      };
+      const hub = opened(adapter, join(root, 'conformance', 'cases'));
+      const c = byId('tenths-reads.21');
+      return c.refused === undefined ? undefined : readExpected(hub, c, c.refused);
+    };
+    expect(at([])).toMatchObject({ bounds: [2n ** 31n - 1n, LIMIT] });
+    expect(seen.at(-1)?.id).toBe('tenths-reads.21');
+    expect(at([-(2n ** 31n)])).toMatchObject({ bounds: [-(2n ** 31n)] });
+    expect(at([LIMIT])).toMatchObject({ bounds: [LIMIT] });
+    expect(at([LIMIT - 1])).toMatchObject({ bounds: [] });
+    // Of a bound of one end, the figure must be that end.
+    const one = opened({ ...ADAPTER, limitBounds: () => [-(2n ** 31n)] });
+    const c = byId('tenths-reads.21');
+    if (c.refused !== undefined)
+      expect(readExpected(one, c, c.refused)).toMatchObject({ bounds: [] });
+  });
+});
+
+describe('an object of the format that writes nothing, in the proofs', () => {
+  it('judges no value case, as the run does', () => {
+    const { writes: _writes, writeText: _text, ...none } = TENTHS;
+    const hub = { ...withTenths({}), writeless: true };
+    const alone = {
+      ...hub,
+      adapter: { ...hub.adapter, formats: { ...hub.adapter.formats, tenths: none } },
+    };
+    expect(judgeCase(alone, byId('tenths-writes.1'))).toEqual([]);
+  });
+});
+
+describe('an export of the name of the write that calls it', () => {
+  it('is tallied once, and is no fault', () => {
+    const judged = (fa: FormatAdapter) => {
+      const hub = opened({ ...ADAPTER, formats: { ...ADAPTER.formats, flag: fa } });
+      const file = hub.suite.files.find((f) => f.name === 'flags.json');
+      if (file === undefined) throw new Error('no file flags.json');
+      const run = newRun();
+      const said = judgeFile(hub, file, judgedCases(hub, file, run), run);
+      return { said, asked: run.asked };
+    };
+    // The toy's flag writes by `writeFlag`, its export's own name; this one by `write`.
+    const renamed: FormatAdapter = {
+      ...FLAG,
+      make: (options, caller) => ({
+        ...FLAG.make(options, caller),
+        write: (held: boolean) => recorded(writeFlag, held),
+      }),
+      writes: (FLAG.writes ?? []).map((entry) => ({ ...entry, name: 'write' })),
+    };
+    const own = judged(FLAG);
+    const other = judged(renamed);
+    expect([own.said, other.said]).toEqual([[], []]);
+    expect(other.asked.get('write')).toBeGreaterThan(0);
+    expect(own.asked.get('writeFlag')).toBe(other.asked.get('write'));
+    expect(other.asked.get('writeFlag')).toBe(other.asked.get('write'));
+  });
+});
+
+describe("the README's tables, of a constraint on the text or on the value", () => {
+  it('fault a listing that places a constraint on the other', () => {
+    expect(statedOnFaults(HUB)).toEqual([]);
+    const placed = withTenths({
+      listing: { ...TENTHS.listing, valueLengths: ['max_length'] },
+    });
+    expect(statedOnFaults(opened(placed.adapter))).toEqual([
+      "tenths's listing places max_length on the value, which the README's tables state of the text",
+    ]);
+  });
+});
+
+describe('the round of 2026-12-29, the nits', () => {
+  it('fails a format made past its ceiling that makes a format, or refuses it otherwise', () => {
+    const lax = withTenths({
+      make: (options, caller) =>
+        TENTHS.make(options?.max_length === 65 ? { ...options, max_length: 64 } : options, caller),
+    });
+    expect(lengthFaults(lax, lax.adapter, 'tenths')).toEqual([
+      'tenths made past its ceiling, at 65, makes a format',
+    ]);
+    const odd = withTenths({
+      make: (options, caller) => {
+        if (options?.max_length === 65) throw new TypeError('odd');
+        return TENTHS.make(options, caller);
+      },
+    });
+    expect(lengthFaults(odd, odd.adapter, 'tenths')).toEqual([
+      'tenths made past its ceiling threw TypeError: odd, no refusal of options',
+    ]);
+  });
+
+  it("faults an unasked member asked by another format's entry", () => {
+    const run = newRun();
+    expect(
+      unaskedEntryFaults(
+        {
+          ...ADAPTER,
+          formats: {
+            ...ADAPTER.formats,
+            tenths: { ...TENTHS, unasked: { isValid: { why: 'a', format: 'tag', entry: 'read' } } },
+          },
+        },
+        run,
+      ),
+    ).toEqual([
+      "tenths's isValid is asked by read of tag, another format's entry, which asks no question of this format's",
+    ]);
+  });
+
+  it('notes a range asked of some texts alone, and a read again of no figure', () => {
+    const some = withTenths({ rangedCase: (c) => c.id.endsWith('.1') });
+    const texts = ALL.filter((c) => c.format === 'tenths' && (c.input ?? c.octets) !== undefined);
+    expect(adapterNotes(some)).toContain(
+      `tenths: a range is asked of 1 of its ${String(texts.length)} texts`,
+    );
+    const { readAgain: _again, ...none } = TENTHS;
+    const unset = {
+      ...HUB,
+      adapter: { ...ADAPTER, formats: { ...ADAPTER.formats, tenths: none } },
+    };
+    expect(adapterNotes(unset)).toContain(
+      "tenths: reads again with the case's options and no figure of its own; a figure the README gives the read again is held to no adapter",
+    );
+  });
+
+  it('notes the refusals whose text altered is accepted', () => {
+    // A read that accepts every text no case states, as the text altered is.
+    const stated = new Set(ALL.flatMap((c) => (c.input === undefined ? [] : [c.input])));
+    const lax = withTenths({
+      make: (options, caller) =>
+        withMember(
+          TENTHS.make(options, caller),
+          'read',
+          (original) =>
+            (...args) =>
+              typeof args[0] === 'string' && !stated.has(args[0]) ? { n: 1 } : original(...args),
+        ),
+    });
+    const accepted = (hub: Hub) =>
+      Number(
+        /tenths: of its \d+ refusals asked again of the text altered, (\d+) are accepted so/u.exec(
+          adapterNotes(hub).join('\n'),
+        )?.[1] ?? 0,
+      );
+    expect(accepted(HUB)).toBe(2);
+    expect(accepted(lax)).toBe(9);
+  });
+});
+
+describe('a format that reads no text, of a case of the empty text', () => {
+  const blank = { id: 'blanks.1', format: 'flag', input: '', accepted: true, written: 'on' };
+  const textless = (more: Partial<FormatAdapter>) => {
+    const root = hubOf(README, { ...FAMILIES, blanks: [blank] });
+    const adapter = {
+      ...ADAPTER,
+      formats: {
+        ...ADAPTER.formats,
+        flag: { ...FLAG, listing: { ...FLAG.listing, readsText: false }, ...more },
+      },
+    };
+    const hub = openHub(adapter, join(root, 'conformance', 'cases'));
+    if ('faults' in hub) throw new Error(hub.faults.map((f) => f.fault).join('; '));
+    const c = hub.suite.files.flatMap((file) => file.cases).find((one) => one.id === 'blanks.1');
+    if (c === undefined) throw new Error('no case blanks.1');
+    return { hub, c };
+  };
+
+  it('admits it, asks no read of it, and leaves it to the adapter to judge', () => {
+    const throwing = (made: object) =>
+      withMember(made, 'read', () => () => {
+        throw new Error('read');
+      });
+    const { hub, c } = textless({
+      make: (options, caller) => throwing(FLAG.make(options, caller)),
+      more: () => [],
+      moreRequired: () => [],
+    });
+    expect(judgeCase(hub, c)).toEqual([]);
+    // A text of a format that reads none is still a fault of the suite.
+    const flags = hub.suite.files.find((f) => f.name === 'flags.json');
+    expect((flags?.faults ?? []).map((f) => f.fault).join('\n')).toContain(
+      'holds input, and flag reads no text',
+    );
+    const judged = textless({
+      more: (one) => (one.accepted === true ? ['the name differs'] : []),
+      moreRequired: () => [],
+    });
+    expect(judgeCase(judged.hub, judged.c)).toEqual(['the name differs']);
+    const none = textless({ moreRequired: () => [] });
+    expect(judgeCase(none.hub, none.c)).toContain(
+      'flagFormat reads no text, and the adapter has no more to judge the case',
+    );
+    expect(adapterNotes(none.hub)).toContain(
+      "flag: reads no text; a case of the empty text is judged by the adapter's more alone",
+    );
+  });
+});
+
+describe('a library that takes no options', () => {
+  it('may state no optionsRefusal, where no format states an option', () => {
+    const { optionsRefusal: _refusal, ...bare } = TENTHS;
+    const hub = withTenths({});
+    const unset = {
+      ...hub,
+      adapter: { ...hub.adapter, formats: { ...hub.adapter.formats, tenths: bare } },
+    };
+    expect(adapterFaults(unset.adapter)).toContain(
+      'tenths states no optionsRefusal, and the listing states options',
+    );
+    expect(judgeCase(unset, byId('tenths-reads.26'))).toContain(
+      'tenthsFormat states no optionsRefusal, and the case refuses its options',
+    );
+    expect(adapterNotes(unset)).toContain('tenths: takes no options');
+    const { optionsRefusal: _size, ...sizeless } = SIZE;
+    expect(adapterFaults({ ...ADAPTER, formats: { size: sizeless } }).join('\n')).not.toContain(
+      'optionsRefusal',
+    );
+  });
+});
+
+describe('options refused by an export in place of the factory', () => {
+  it('asks that export, held to be called through recorded', () => {
+    const c = byId('tenths-reads.26');
+    const by = withTenths({ optionsRefusedBy: 'tenthsProfile' });
+    expect(judgeCase(by, c)).toEqual([]);
+    expect(optionsRefusalProof(by, by.adapter, 'tenths')).toEqual([]);
+    expect(judgeCase(by, byId('tenths-reads.1'))).toEqual([]);
+    const other = withTenths({ optionsRefusedBy: 'tenthsOf' });
+    expect(judgeCase(other, c)).toContain(
+      'the adapter refused the options without calling tenthsOf through recorded',
+    );
+  });
+});
+
+describe('a name the listing gives a format, which no case of it states', () => {
+  it('is a fault, unless uncased names it with why, which is held both ways', () => {
+    expect(uncasedFaults(HUB)).toEqual([]);
+    const without = { ...HUB, adapter: { ...ADAPTER, uncased: {} } };
+    expect(uncasedFaults(without)).toEqual([
+      "tenths's listing gives min_length, which no case of tenths states",
+      "wide's listing gives max_length, which no case of wide states",
+    ]);
+    const wrong = {
+      ...HUB,
+      adapter: {
+        ...ADAPTER,
+        uncased: {
+          ...ADAPTER.uncased,
+          tag: { LETTER: 'a', NOPE: 'b' },
+          none: { X: 'c' },
+        },
+      },
+    };
+    expect(uncasedFaults(wrong)).toEqual([
+      "tag's uncased LETTER is stated by a case of tag",
+      "tag's uncased NOPE is not in its listing",
+      'the uncased none is no format',
+    ]);
+  });
+});
+
+describe("what a write's caller refusal was handed", () => {
+  const handing = (handed: NonNullable<PortRefusal['handed']>) => (thrown: unknown) => {
+    const port = TENTHS.refusal(thrown);
+    return port?.caller === 'write' ? { ...port, handed } : port;
+  };
+
+  it('holds the format of a write of a value, and the text of a write of a text', () => {
+    expect(
+      judgeCase(withTenths({ refusal: handing({ format: {} }) }), byId('tenths-writes.2')).join(
+        '\n',
+      ),
+    ).toContain('the caller refusal was handed another format');
+    expect(
+      judgeCase(withTenths({ refusal: handing({ text: 'other' }) }), byId('tenths-reads.7')).join(
+        '\n',
+      ),
+    ).toContain('the caller refusal was handed another text');
+    expect(
+      judgeCase(withTenths({ refusal: handing({ from: 99 }) }), byId('tenths-reads.7')).join('\n'),
+    ).toContain('the caller refusal was handed another from');
+  });
+});
+
+describe('a standard made over an export, and a factory of two exports', () => {
+  it('holds the export a standard is made over, and names it', () => {
+    const over = { ...PACKAGE.TENTHS };
+    const standard = { name: 'TENTHS (a view)', format: over, of: 'TENTHS' };
+    const hub = withTenths({ standard });
+    expect(judgeCase(hub, byId('tenths-reads.1'))).toEqual([]);
+    expect(exportFaults(hub.adapter, new Set()).join('\n')).not.toContain('TENTHS');
+    expect(adapterNotes(hub)).toContain(
+      'tenths: its standard, TENTHS (a view), is made over the export TENTHS',
+    );
+    const none = withTenths({ standard: { ...standard, of: 'NOPE' } });
+    expect(exportFaults(none.adapter, new Set())).toContain(
+      'TENTHS (a view) is made over NOPE, which is no export of the package',
+    );
+  });
+
+  it('holds a format made through one of the exports a factory names', () => {
+    const two = withTenths({
+      factory: 'the tenths',
+      // Two exports, of which making a format calls one.
+      factoryExports: [tenthsFormat.name, tagFormat.name],
+    });
+    expect(judgeCase(two, byId('tenths-reads.1'))).toEqual([]);
+    expect(judgeCase(two, byId('tenths-reads.26'))).toEqual([]);
+    expect(exportFaults(two.adapter, new Set()).join('\n')).not.toContain('the tenths');
+    const none = withTenths({
+      factory: 'the tenths',
+      factoryExports: [tenthsFormat.name],
+      make: () => tenthsFormat(),
+    });
+    expect(judgeCase(none, byId('tenths-reads.1'))).toContain(
+      'the adapter made a format of the tenths without calling tenthsFormat',
+    );
+  });
+});
+
+describe('an unasked member asked by a check or a write of a text', () => {
+  it('resolves the entry', () => {
+    const run = newRun();
+    for (const file of HUB.suite.files) judgeFile(HUB, file, judgedCases(HUB, file, run), run);
+    for (const entry of ['isWritable', 'writeString', 'isWritableString']) {
+      const faults = unaskedEntryFaults(
+        {
+          ...ADAPTER,
+          formats: {
+            ...ADAPTER.formats,
+            tenths: { ...TENTHS, unasked: { other: { why: 'a', format: 'tenths', entry } } },
+          },
+        },
+        run,
+      );
+      expect(faults.join('\n')).not.toContain('no entry of tenths');
+    }
+  });
+});
+
+describe("a difference that states the port's answer", () => {
+  it('judges the case again with that answer, as a stated answer is', () => {
+    // A port whose every format bounds its run of digits to one: `123456789` is refused at 1.
+    const capped: Adapter = {
+      ...ADAPTER,
+      formats: {
+        ...ADAPTER.formats,
+        tenths: {
+          ...TENTHS,
+          make: (options, caller) => TENTHS.make({ ...options, max_digits: 1 }, caller),
+        },
+      },
+    };
+    const id = 'tenths-reads.23';
+    const running = (gives: DifferenceFound['gives'], planted: Adapter = capped) => {
+      const hub = opened({ ...planted, differences: { [id]: { why: 'the issue', gives } } });
+      const file = hub.suite.files.find((f) => f.cases.some((c) => c.id === id));
+      if (file === undefined) throw new Error(`no file of ${id}`);
+      const run = newRun();
+      const said = judgeFile(hub, file, judgedCases(hub, file, run), run);
+      return { said: said.filter((l) => l.startsWith(`${id}: `)).join('\n'), run };
+    };
+    const held = running({ refused: { reason: 'DIGIT', index: 1 } });
+    expect([held.said, held.run.differing]).toEqual(['', 1]);
+    // Another answer than the port's fails, as a case of it would.
+    const other = running({ refused: { reason: 'DIGIT', index: 2 } });
+    expect(other.said).toContain('differs from the answer its difference states');
+    expect(other.run.differing).toBe(0);
+    expect(running({ accepted: { n: 1 }, written: '1' }).said).toContain(
+      'differs from the answer its difference states',
+    );
+    expect(running({ accepted: { n: 1 }, refused: { reason: 'DIGIT', index: 1 } }).said).toContain(
+      'states no one answer of a case',
+    );
+    expect(running({ refused: { reason: 'DIGIT', index: 1 } }, ADAPTER).said).toContain(
+      'holds, and is listed as a difference',
+    );
+    // A value's write alone may be stated of a case of a value, and of no other.
+    expect(restatedCase(byId(id), { written: '7' })).toBe(
+      'states no one answer of a case: refused alone, or accepted, or written',
+    );
+    expect(restatedCase(byId('tenths-writes.1'), { written: '7' })).toMatchObject({
+      written: '7',
+      value: { n: 42 },
+    });
+  });
+});
+
+describe('the round of 2026-12-29, what its mutants found', () => {
+  it("reads a cause's stack, and a refusal's stack once a case", () => {
+    const inner = (e: ToyError) => new ToyError(e.refused);
+    const framed = (e: ToyError) => {
+      const cause = inner(e);
+      return Object.assign(cause, { stack: `${cause.name}: ${cause.message}\nno frame` });
+    };
+    expect(leaking('tenths-reads.14', (e) => Object.assign(e, { cause: framed(e) }))).toContain(
+      "tenthsFormat.read(string)'s cause's refusal stack holds a line that is no frame",
+    );
+    let reads = 0;
+    const counted = (e: ToyError) => {
+      const stack = e.stack;
+      return Object.defineProperty(e, 'stack', {
+        get: () => {
+          reads++;
+          return stack;
+        },
+      });
+    };
+    expect(leaking('tenths-reads.14', counted)).toBe('');
+    expect(reads).toBe(1);
+  });
+
+  it('compares no message where the text altered is refused at another index', () => {
+    // The refusal of the text altered points elsewhere, and its message with it.
+    const moving = (e: ToyError, t: string) => {
+      const index = e.refused.index ?? 0;
+      const at = t.includes('3000000000') ? index : index + 1;
+      return Object.assign(new ToyError({ ...e.refused, index: at }), {
+        message: `refused at ${String(at)}`,
+      });
+    };
+    expect(leaking('tenths-reads.21', moving)).toBe('');
+  });
+
+  it('tallies no read of the text altered', () => {
+    // A read that calls a function of the package through recorded, which a read of the text
+    // altered would note.
+    function readHelper(): void {
+      // Nothing: it is noted.
+    }
+    const adapter = plantedAdapter(ADAPTER, 'tenths', (made) =>
+      withMember(made, 'read', (original) => (...args: unknown[]) => {
+        recorded(readHelper);
+        return original(...args);
+      }),
+    );
+    const hub = { ...HUB, adapter };
+    const counts = (id: string) => {
+      const file = hub.suite.files.find((f) => f.cases.some((c) => c.id === id));
+      if (file === undefined) throw new Error(`no file of ${id}`);
+      const one = { ...file, cases: file.cases.filter((c) => c.id === id) };
+      const run = newRun();
+      judgeFile(hub, one, judgedCases(hub, one, run), run);
+      const reads = [...run.asked]
+        .filter(([name]) => name.startsWith('read('))
+        .reduce((sum, [, n]) => sum + n, 0);
+      return [reads, run.asked.get('readHelper')];
+    };
+    // tenths-reads.21 is refused and asked again of its text altered; tenths-reads.5 is refused
+    // at its last character, which leaves nothing to alter.
+    expect(counts('tenths-reads.21')).toEqual([10, 10]);
+    expect(counts('tenths-reads.5')).toEqual([15, 15]);
+  });
+
+  it('names the export optionsRefusedBy names, and not the factory', () => {
+    const lax = withTenths({
+      optionsRefusedBy: 'tenthsProfile',
+      make: () => tenthsFormat({ ...recorded(tenthsProfile) }),
+    });
+    expect(judgeCase(lax, byId('tenths-reads.26'))).toContain(
+      'tenthsProfile made a format, expected a refusal of the options',
+    );
+  });
+
+  it("holds the text and the range a write of a text hands its caller's refusal", () => {
+    const given = new WeakMap<object, readonly unknown[]>();
+    const planted = plantedAdapter(ADAPTER, 'tenths', (made) =>
+      withMember(made, 'writeString', (original) => (...args: unknown[]) => {
+        try {
+          return original(...args);
+        } catch (thrown) {
+          if (typeof thrown === 'object' && thrown !== null) given.set(thrown, args);
+          throw thrown;
+        }
+      }),
+    );
+    const handing = (shift: number) => (thrown: unknown) => {
+      const port = TENTHS.refusal(thrown);
+      const args = typeof thrown === 'object' && thrown !== null ? given.get(thrown) : undefined;
+      if (port?.caller !== 'write' || args === undefined) return port;
+      const text = String(args[0]);
+      const from = args.length > 1 ? Number(args[1]) : 0;
+      const to = args.length > 1 ? Number(args[2]) : text.length;
+      return { ...port, handed: { text, from: from + shift, to } };
+    };
+    const judged = (shift: number) => {
+      const fa = planted.formats.tenths;
+      if (fa === undefined) throw new Error('no tenths');
+      const adapter = {
+        ...planted,
+        formats: { ...planted.formats, tenths: { ...fa, refusal: handing(shift) } },
+      };
+      return judgeCase({ ...HUB, adapter }, byId('tenths-reads.7')).join('\n');
+    };
+    expect(judged(0)).not.toContain('handed another');
+    expect(judged(1)).toContain('the caller refusal was handed another from');
+  });
+
+  it('says a pin is not checked where none is stated and none is required', () => {
+    const root = hubOf();
+    rmSync(join(root, 'PIN'));
+    const hub = opened(ADAPTER, join(root, 'conformance', 'cases'));
+    try {
+      // An empty setting is an unset one.
+      vi.stubEnv(REQUIRE, '');
+      expect(reportLine(hub, newRun(), 0)).toContain('at no stated commit, pin not checked');
+      vi.stubEnv(REQUIRE, '1');
+      expect(reportLine(hub, newRun(), 0)).toContain('at no stated commit: ');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('states a constraint of the text by a heading of the text', () => {
+    const rows =
+      '| `max_length`, `min_length` | `tenths`, `tag` | a text of that length |\n' +
+      '| `max_length` | `wide` | a text of that length |\n';
+    if (!README.includes(rows)) throw new Error('the README has no rows of a length');
+    const moved =
+      README.replace(rows, '') +
+      '\n## The bounds of a text\n\n| Option | Of | Admits |\n|---|---|---|\n' +
+      rows.replaceAll('a text of that length', 'that length');
+    const placed = withTenths({ listing: { ...TENTHS.listing, valueLengths: ['max_length'] } });
+    const hub = opened(placed.adapter, join(hubOf(moved), 'conformance', 'cases'));
+    expect(statedOnFaults(hub)).toEqual([
+      "tenths's listing places max_length on the value, which the README's tables state of the text",
+    ]);
+  });
+});
+
+describe('a spelling out of bounds, written by the format with each bound it breaks lifted', () => {
+  /** The wide format, whose write made with `max_length` at 64 answers as `planted` does. */
+  const atCeilingWrite = (planted: (held: { readonly digits: string }) => string) =>
+    plantedAdapter(ADAPTER, 'wide', (made) =>
+      Reflect.get(made, 'maxLength') === 64
+        ? withMember(
+            made,
+            'write',
+            (original) => (held: unknown) =>
+              planted(held as { readonly digits: string }) || original(held),
+          )
+        : made,
+    );
+  const wrong = atCeilingWrite((held) => (held.digits.endsWith('000') ? `${held.digits}0` : ''));
+
+  it('asks the write at the ceiling where max_length holds by its default', () => {
+    const c = byId('wides.3');
+    expect(c.options).toBeUndefined();
+    expect(requiredOf(HUB, c)).toContain('read back');
+    expect(judgeCase({ ...HUB, adapter: wrong }, c).join('\n')).toContain('wrote "99999990000"');
+  });
+
+  it('lifts every bound written breaks', () => {
+    const c = byId('wides.4');
+    expect(spellingOutOfBounds(HUB, c)?.broken).toEqual([
+      { bound: 'max_length', set: true },
+      { bound: 'max_digits', set: true },
+    ]);
+    expect(liftedOptions(HUB, c, spellingOutOfBounds(HUB, c) ?? { bound: '', set: false })).toEqual(
+      { max_length: 64 },
+    );
+    expect(judgeCase({ ...HUB, adapter: wrong }, c).join('\n')).toContain('wrote "990000"');
+  });
+
+  it('lifts no bound of a text written past the ceiling', () => {
+    const c = byId('wides.6');
+    const spelling = spellingOutOfBounds(HUB, c);
+    expect(spelling?.pastCeiling).toBe(true);
+    expect(spelling === undefined ? 'none' : liftedOptions(HUB, c, spelling)).toBeUndefined();
+  });
+
+  it('asks the refused write alone where the README states no ceiling for the options', () => {
+    const readme = README.replace('| `wide` | 8 | 64 |', '| `wide`, with `max` | 8 | 64 |');
+    const hub = opened(ADAPTER, join(hubOf(readme), 'conformance', 'cases'));
+    // wides.2 sets max_length, and not max: its bound is known, and no ceiling is stated.
+    const c = byId('wides.2');
+    expect(judgeCase({ ...HUB, adapter: wrong }, c).join('\n')).toContain('wrote "99999990000"');
+    const spelling = spellingOutOfBounds(hub, c);
+    expect(spelling?.bound).toBe('max_length');
+    expect(spelling === undefined ? 'none' : liftedOptions(hub, c, spelling)).toBeUndefined();
+    expect(requiredOf(hub, c)).not.toContain('read back');
+    expect(judgeCase({ ...hub, adapter: wrong }, c)).toEqual([]);
+  });
+});
+
+describe("a factory called outside the making of the case's format", () => {
+  it('is noted as any export is, so that moreRequired may require it', () => {
+    const required = (c: HubCase) => [tenthsFormat.name, ...(TENTHS.moreRequired?.(c) ?? [])];
+    const calls = withTenths({
+      more: () => {
+        recorded(tenthsFormat);
+        return [];
+      },
+      moreRequired: required,
+    });
+    expect(judgeCase(calls, byId('tenths-reads.1'))).toEqual([]);
+    // The making of the case's format alone notes no factory.
+    const none = withTenths({ moreRequired: required });
+    expect(judgeCase(none, byId('tenths-reads.1')).join('\n')).toContain(
+      'it asked no tenthsFormat',
+    );
+    // A factory of those listed in place of one is noted the same.
+    const listed = withTenths({
+      factory: 'the tenths',
+      factoryExports: [tenthsFormat.name, tagFormat.name],
+      more: () => {
+        recorded(tagFormat);
+        return [];
+      },
+      moreRequired: (c) => [tagFormat.name, ...(TENTHS.moreRequired?.(c) ?? [])],
+    });
+    expect(judgeCase(listed, byId('tenths-reads.1'))).toEqual([]);
+  });
+});
+
+describe("a write's refusal of a value", () => {
+  /** The adapter, `format`'s writes that refuse rethrowing their refusal as `change` makes it. */
+  const rewriting = (
+    format: string,
+    members: readonly string[],
+    change: (thrown: ToyError, args: readonly unknown[]) => Error,
+  ) =>
+    plantedAdapter(ADAPTER, format, (made) =>
+      members.reduce<object>(
+        (each, member) =>
+          withMember(each, member, (original) => (...args: unknown[]) => {
+            try {
+              return original(...args);
+            } catch (thrown) {
+              if (thrown instanceof ToyError && thrown.caller === undefined) {
+                throw change(thrown, args);
+              }
+              throw thrown;
+            }
+          }),
+        made,
+      ),
+    );
+  const TENTHS_WRITES_OF = ['write', 'writeParts', 'appendTo', 'encodeInto'];
+  const judged = (adapter: Adapter, id: string, hub: Hub = HUB) =>
+    judgeCase({ ...hub, adapter }, byId(id, hub)).join('\n');
+
+  it('holds no field the adapter does not list', () => {
+    const field = rewriting('tenths', TENTHS_WRITES_OF, (e, args) =>
+      Object.defineProperty(e, 'value', { value: JSON.stringify(args[0]), enumerable: true }),
+    );
+    expect(judged(field, 'tenths-writes.2')).toContain(
+      "tenthsFormat.write's refusal holds the field value, which the adapter lists for no refusal",
+    );
+  });
+
+  it("holds no cause of the host's", () => {
+    const caused = rewriting('tenths', TENTHS_WRITES_OF, (e) =>
+      Object.defineProperty(e, 'cause', { value: new Error('x') }),
+    );
+    expect(judged(caused, 'tenths-writes.2')).toContain(
+      "tenthsFormat.write's refusal holds a cause that is no refusal of the library",
+    );
+  });
+
+  it('has its stack read where it is the first refusal of its case', () => {
+    const stacked = rewriting('tenths', TENTHS_WRITES_OF, (e) =>
+      Object.defineProperty(e, 'stack', { value: `${e.name}: ${e.message}\nno frame` }),
+    );
+    expect(judged(stacked, 'tenths-writes.2')).toContain(
+      "tenthsFormat.write's refusal stack holds a line that is no frame",
+    );
+  });
+
+  it('holds in its message no text it would have written', () => {
+    // tenths-reads.13 reads 5k under max_digits 2: its write of 5000 is refused for DIGIT.
+    const c = byId('tenths-reads.13');
+    expect([c.input, c.written]).toEqual(['5k', '5000']);
+    const told = rewriting('tenths', TENTHS_WRITES_OF, (e, args) =>
+      Object.assign(e, { message: `cannot write ${String((args[0] as { n: number }).n)}` }),
+    );
+    expect(judged(told, 'tenths-reads.13')).toContain(
+      "tenthsFormat.write's refusal message holds the text written",
+    );
+  });
+
+  it('holds in its message no string of the value', () => {
+    // A tag is written by its text: abC is refused for LETTER, by the read and by the write.
+    const families = {
+      ...FAMILIES,
+      tags: family('tags', 'tag', [
+        ...TAGS,
+        { input: 'abC', refused: { reason: 'LETTER', index: 2 } },
+      ]),
+    };
+    const hub = opened(ADAPTER, join(hubOf(README, families), 'conformance', 'cases'));
+    const id = `tags.${String(TAGS.length + 1)}`;
+    expect(judgeCase(hub, byId(id, hub))).toEqual([]);
+    const told = rewriting('tag', ['write'], (e, args) =>
+      Object.assign(e, { message: `cannot write ${String(args[0])}` }),
+    );
+    expect(judged(told, id, hub)).toContain(
+      "tagFormat.write's refusal message holds a string of the value",
+    );
+  });
+});
+
+describe("a writer's reason whose row says no case", () => {
+  it('needs no uncased entry, and is named in the notes', () => {
+    const row = '| `NEGATIVE` | `tenths` | a count below zero, which the form cannot write |';
+    if (!README.includes(row)) throw new Error('the README has no row of NEGATIVE');
+    const withRow = (cell: string) => {
+      const readme = README.replace(row, `${row}\n| \`HUGE\` | \`tenths\` | ${cell} |`);
+      return openHub(ADAPTER, join(hubOf(readme), 'conformance', 'cases'));
+    };
+    const exempt = withRow('no case: no file of the suite can hold a count so large');
+    if ('faults' in exempt) throw new Error(exempt.faults.map((f) => f.fault).join('; '));
+    expect(uncasedFaults(exempt)).toEqual([]);
+    expect(adapterNotes(exempt)).toContain(
+      "tenths: HUGE is stated by no case, as the README's row says: no file of the suite can hold a count so large",
+    );
+    const owed = withRow('a count too large to write');
+    if ('faults' in owed) throw new Error(owed.faults.map((f) => f.fault).join('; '));
+    expect(uncasedFaults(owed)).toContain(
+      "tenths's listing gives HUGE, which no case of tenths states",
+    );
+  });
+});
+
+describe("a message that writes its limit's bound, which a string of the value is", () => {
+  it('is no fault, and another string of the value still is', () => {
+    // A limit of wide's of 999 digits' worth, read here alone: a value of three digits or more
+    // is refused for it, and the message writes the bound or the value.
+    const row = '| `RANGE` | `tenths` | a count in a signed 32-bit integer | 2^31 - 1 |';
+    if (!README.includes(row)) throw new Error('the README has no row of RANGE');
+    const readme = README.replace(
+      row,
+      `${row}\n| \`WIDTH\` | \`wide\` | a width at most this | 999 |`,
+    ).replace(
+      '| `EMPTY` | `tenths`, `tag`, `wide` | no character |',
+      '| `EMPTY` | `tenths`, `tag`, `wide` | no character |\n| `WIDTH` | `wide` | a width past its bound |',
+    );
+    const families = {
+      ...FAMILIES,
+      wides: family('wides', 'wide', [
+        ...WIDES,
+        { value: { digits: '999' }, refused: { reason: 'WIDTH' } },
+        { value: { digits: '12345' }, refused: { reason: 'WIDTH' } },
+        { value: { digits: '99900' }, refused: { reason: 'WIDTH' } },
+      ]),
+    };
+    const telling = (message: (digits: string) => string): Adapter => {
+      const planted = plantedAdapter(ADAPTER, 'wide', (made, caller) =>
+        withMember(made, 'write', (original) => (held: unknown) => {
+          const digits = (held as { digits: string }).digits;
+          if (digits.length < 3) return original(held);
+          const refused = { kind: 'limit', name: 'WIDTH', bound: 999 } as const;
+          throw Object.assign(new ToyError(refused, caller ? 'write' : undefined), {
+            message: message(digits),
+          });
+        }),
+      );
+      const wide = planted.formats.wide;
+      if (wide === undefined) throw new Error('no wide');
+      return {
+        ...planted,
+        formats: {
+          ...planted.formats,
+          wide: {
+            ...wide,
+            listing: { ...wide.listing, reasons: { ...wide.listing.reasons, WIDTH: false } },
+          },
+        },
+      };
+    };
+    const judged = (adapter: Adapter, at: number) => {
+      const hub = openHub(adapter, join(hubOf(readme, families), 'conformance', 'cases'));
+      if ('faults' in hub) throw new Error(hub.faults.map((f) => f.fault).join('; '));
+      return judgeCase(hub, byId(`wides.${String(WIDES.length + at)}`, hub)).join('\n');
+    };
+    // The value 999 is the bound, which the message writes: no fault.
+    expect(
+      judged(
+        telling(() => 'past the greatest width, 999'),
+        1,
+      ),
+    ).toBe('');
+    // The same message of the value 12345 holds a string of the value.
+    const told = telling((d) => `cannot write ${d}, past 999`);
+    const fault = "wideFormat.write's refusal message holds a string of the value";
+    expect(judged(told, 2)).toContain(fault);
+    // 99900 holds the bound 999, and is not it: it is no figure of the refusal's.
+    expect(judged(told, 3)).toContain(fault);
+  });
+});
+
+describe("a write's refusal of a value under a constraint", () => {
+  /** wide, its write's library refusals rethrown as `change` makes them. */
+  const changed = (change: (thrown: ToyError, digits: string) => ToyError): Adapter => ({
+    ...plantedAdapter(ADAPTER, 'wide', (made) =>
+      withMember(made, 'write', (original) => (held: unknown) => {
+        try {
+          return original(held);
+        } catch (thrown) {
+          if (thrown instanceof ToyError && thrown.caller === undefined) {
+            throw change(thrown, (held as { digits: string }).digits);
+          }
+          throw thrown;
+        }
+      }),
+    ),
+    refusalFields: { ...ADAPTER.refusalFields, detail: 'words' },
+  });
+  // wides.3 writes 9999999000 past the default max_length: the write is refused for it.
+  const judged = (adapter: Adapter) => judgeCase({ ...HUB, adapter }, byId('wides.3')).join('\n');
+
+  it('holds no string of the value in its message, nor in a words field', () => {
+    expect(judged(changed((e) => e))).toBe('');
+    expect(
+      judged(changed((e, digits) => Object.assign(e, { message: `cannot write ${digits}` }))),
+    ).toContain("wideFormat.write's refusal message holds a string of the value");
+    expect(judged(changed((e, digits) => Object.assign(e, { detail: digits })))).toContain(
+      "wideFormat.write's refusal detail holds a string of the value",
+    );
+    // A frame-shaped line of the stack is a stated limit, and holds.
+    const framed = changed((e, digits) =>
+      Object.defineProperty(e, 'stack', {
+        value: `${e.name}: ${e.message}\n    at write (/x/${digits}.js:1:1)`,
+      }),
+    );
+    expect(judged(framed)).toBe('');
+  });
+
+  it("sets aside only a string that is the refusal's figure whole", () => {
+    // The count 10 and the bound 8 are carried as data: 10 alone would be set aside, and the
+    // value's digits, which hold 10 nowhere whole, are not.
+    const told = changed((e, digits) =>
+      Object.assign(e, { message: `${digits} is 10 long, past 8` }),
+    );
+    expect(judged(told)).toContain(
+      "wideFormat.write's refusal message holds a string of the value",
+    );
+  });
+
+  it("holds a read's words field to the whole text where the refusal is no constraint", () => {
+    const words = leaking('tenths-reads.14', (e, t) => Object.assign(e, { detail: `at ${t}` }), {
+      detail: 'words',
+    });
+    expect(words).toContain("tenthsFormat.read(string)'s refusal detail holds the whole text");
   });
 });

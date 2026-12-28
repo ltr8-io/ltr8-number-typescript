@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { NumberConstraintError } from '../../src/index.js';
-import { FORMATS, numberAdapter, ROUNDED_TWICE } from './number.js';
+import { FORMATS, numberAdapter, ROUNDED_TWICE, TWICE_ANSWERS } from './number.js';
 import { type Hub, hubCases, type HubCase, openHub, outcomeOf } from './suite.js';
 
 /**
@@ -149,6 +149,19 @@ describe.skipIf(HUB === undefined)('a binary32 rounded twice', () => {
     expect(listed).toHaveLength(ROUNDED_TWICE.length);
     for (const { c, stated } of listed) {
       expect(portRead(c), c.id).toEqual(heldTwice(c, stated));
+    }
+  });
+
+  it('is what each difference states the port answers', () => {
+    for (const { c, stated } of ACCEPTING.filter(({ c }) => ROUNDED_TWICE.includes(c.id))) {
+      const answer = TWICE_ANSWERS[c.id];
+      const held = heldTwice(c, stated);
+      expect(
+        answer?.refused === undefined
+          ? { bits: answer?.accepted }
+          : { constraint: answer.refused.constraint },
+        c.id,
+      ).toEqual(held);
     }
   });
 
