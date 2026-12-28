@@ -101,12 +101,11 @@ function digitsGiven(
  * @throws RangeError if a count is out of its range, or `rounding` names no rule
  */
 export function decimalWriter(options: DecimalWriterOptions = {}): DecimalWriter {
-  const copy = copied(options, [
-    'maxFractionDigits',
-    'minFractionDigits',
-    'rounding',
-    'maxIntegerDigits',
-  ]);
+  const copy = copied(
+    options,
+    ['maxFractionDigits', 'minFractionDigits', 'rounding', 'maxIntegerDigits'],
+    'writer',
+  );
   const maxFractionDigits = digitsGiven(
     'maxFractionDigits',
     copy.maxFractionDigits,

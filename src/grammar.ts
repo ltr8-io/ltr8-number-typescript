@@ -185,7 +185,7 @@ function grammarReads<F>(judge: (text: string) => F | Fault): Reads<F> {
  *   a bound is given and is not a number
  */
 export function numberGrammar(options: NumberGrammarOptions = {}): NumberGrammar {
-  const { settings, stated } = settledGrammar(copied(options, GRAMMAR_OPTIONS));
+  const { settings, stated } = settledGrammar(copied(options, GRAMMAR_OPTIONS, 'grammar'));
   return grammarOf(settings, Object.freeze(stated));
 }
 
