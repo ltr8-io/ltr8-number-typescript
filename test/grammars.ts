@@ -1,9 +1,4 @@
-import {
-  numberGrammar,
-  numberParser,
-  type NumberGrammar,
-  type NumberParser,
-} from '../src/index.js';
+import { floatFormat, numberGrammar, type FloatFormat, type NumberGrammar } from '../src/index.js';
 
 /** JSON's grammar of the longest texts there may be, for long texts and large exponents. */
 export const JSON_LONGEST: NumberGrammar = numberGrammar({ maxLength: 1024 });
@@ -44,13 +39,13 @@ export function grammarOf(mask: number): NumberGrammar {
   });
 }
 
-const PARSERS = new WeakMap<NumberGrammar, NumberParser>();
+const FORMATS = new WeakMap<NumberGrammar, FloatFormat>();
 
-/** The parser of a grammar with no other option, made once. */
-function parserOf(grammar: NumberGrammar): NumberParser {
-  const parser = PARSERS.get(grammar) ?? numberParser({ grammar });
-  PARSERS.set(grammar, parser);
-  return parser;
+/** The float format of a grammar's options, made once. */
+export function floatOf(grammar: NumberGrammar): FloatFormat {
+  const format = FORMATS.get(grammar) ?? floatFormat(grammar.options);
+  FORMATS.set(grammar, format);
+  return format;
 }
 
 /**
@@ -60,7 +55,7 @@ function parserOf(grammar: NumberGrammar): NumberParser {
 export const ENTRY_POINTS = {
   PARSE: (grammar: NumberGrammar, text: string): unknown => grammar.tryParse(text),
   HEX_FLOAT: (grammar: NumberGrammar, text: string): unknown =>
-    parserOf(grammar).tryParseHexFloat(text),
+    floatOf(grammar).tryReadHexFloat(text),
   RATIONAL: (grammar: NumberGrammar, text: string): unknown => grammar.tryParseRational(text),
   COMPLEX: (grammar: NumberGrammar, text: string): unknown => grammar.tryParseComplex(text),
 } as const;
