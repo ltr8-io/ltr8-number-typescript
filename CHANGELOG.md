@@ -36,10 +36,12 @@ What it gains:
   float too (`readHexFloat`). The rational and the complex formats read to a caller's own value,
   `readValue`.
 - Each format's writes, `write`, `writeString` and of the rational and the complex `writeParts`,
-  with `isWritable` and the rest, which answer `false` for what is no value of their type and throw
-  nothing of their own. A write judges the text it spells by the format's own read, so it is held
-  to the length, the size, the bounds and the step, and a refusal of a length carries the count of
-  the text it would have written. A check and a write read the value once, by its fields.
+  with `isWritable` and the rest, which answer `false` for what is no value of their type. A write
+  of such a value throws a `TypeError`, a rational's of a denominator of 0 or below among them,
+  where `rational()` throws a `RangeError`. A write judges the text it spells by the format's own
+  read, so it is held to the length, the size, the bounds and the step, and a refusal of a length
+  carries the count of the text it would have written. A check and a write read the value once, by
+  its fields.
 - How each type is written. A float in its shortest digits, in ECMAScript's layout, `-0` kept; a
   binary32 in its own shortest digits, and a `number` no binary32 holds refused as
   `NumberTextError` of `WIDTH`. A decimal with its scale kept, a lowercase `e` and a sign on its
@@ -62,7 +64,9 @@ What it gains:
 - The float format's `width`, `'BINARY64'` or `'BINARY32'`, in place of the reads of each.
 - `decimalWriter(options)`, of ltr8-io/ltr8-number#72, which writes an exact decimal plain to
   places: `maxFractionDigits`, `minFractionDigits`, `rounding` and `maxIntegerDigits`, which it
-  refuses past as the constraint `MAX_INTEGER_DIGITS`.
+  refuses past as the constraint `MAX_INTEGER_DIGITS`. A text longer than a string holds, 2^29 - 24
+  characters as in V8, is refused with a `RangeError` before any of it is built, of a vast exponent
+  of either sign, on every host alike.
 - `NumberConstraintError` carries `count`, the code points of the text refused, beside the `bound`
   of a length, and `signed` of a size. An integer whose digits written out broke `maxLength`, where
   its text did not, has no count. The owner: "agree with no count when the value written out broke
