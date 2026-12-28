@@ -219,8 +219,9 @@ const NOT_PARTS =
  * Makes a complex format of the options given, each read once into a copy: every switch off.
  *
  * @throws RangeError if a length or a bound on digits is out of its range
- * @throws TypeError if `options` is not an object, an option is of the wrong type, or a refusal is
- *   not an object of the methods its interface names
+ * @throws TypeError if `options` is not an object, gives an option this format does not take, a
+ *   size or a bound among them, an option is of the wrong type, or a refusal is not an object of
+ *   the methods its interface names
  */
 export function complexFormat(options: ComplexFormatOptions = {}): ComplexFormat {
   const copy = copied(options, OPTIONS);

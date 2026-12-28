@@ -27,7 +27,12 @@ What it gains:
   `STANDARD_INTEGER_FORMAT`, `STANDARD_DECIMAL_FORMAT`, `STANDARD_FLOAT_FORMAT`,
   `STANDARD_RATIONAL_FORMAT` and `STANDARD_COMPLEX_FORMAT` of no option. `format.options` answers
   what holds, the defaults included. A format's options are the grammar's and its own, read once
-  where it is made; options that cannot hold together make no format, a `RangeError`.
+  where it is made; options that cannot hold together make no format, a `RangeError`. An option
+  the format does not take makes none either, a `TypeError`: a size or a bound given to
+  `rationalFormat`, `complexFormat` or `numberGrammar`, `width` to any but `floatFormat`,
+  `allowIntegralDecimals` to any but `integerFormat`, and a name no format has. One given as
+  `undefined` is not given. A size given to `floatFormat` or `decimalFormat` is theirs, as the hub
+  says, and they read as with none.
 - Each format's reads, `read`, `readString` and the reads of its other types, with a `tryRead...`
   beside each and `isValid`, of a string whole or a range `from` to `to`, an index into the whole
   text. A range that is no range of the text, `null` among its bounds, is a `RangeError` from every

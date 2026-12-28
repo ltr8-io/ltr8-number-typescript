@@ -127,7 +127,10 @@ integerFormat({ size: { bits: 8, signed: false } }).tryRead('256'); // undefined
 ```
 
 Options that cannot hold together make no format: a `RangeError`, with a message that says which.
-`numberOptionViolations(options)` answers the same as a list, without making a format.
+`numberOptionViolations(options)` answers the same of the bounds, the size and the width as a list,
+without making a format. An option the format does not take makes none either, a `TypeError`: a
+`width` given to `integerFormat`, a size to `rationalFormat`, a name no format has. A size given to
+`floatFormat` or `decimalFormat` is theirs, and they read as with none.
 
 A grammar takes a text apart into its form, the parts as they are written, and the value is read
 from the form:

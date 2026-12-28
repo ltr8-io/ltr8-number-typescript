@@ -323,9 +323,10 @@ function marker(text: string): number {
  * @throws RangeError if a length or a bound on digits is out of its range, the size's bits are
  *   outside 1 to 3,401, or the bounds, the step and the size cannot hold together, in the words of
  *   the first of `numberOptionViolations`
- * @throws TypeError if `options` is not an object, a switch is given and is not a boolean, a length
- *   or a bound on digits is not a number, a size is not one, a bound is not a decimal or a
- *   `bigint`, or a refusal is not an object of the methods its interface names
+ * @throws TypeError if `options` is not an object, gives an option this format does not take, a
+ *   `width` among them, a switch is given and is not a boolean, a length or a bound on digits is
+ *   not a number, a size is not one, a bound is not a decimal or a `bigint`, or a refusal is not an
+ *   object of the methods its interface names
  */
 export function integerFormat(options: IntegerFormatOptions = {}): IntegerFormat {
   const copy = copied(options, OPTIONS);

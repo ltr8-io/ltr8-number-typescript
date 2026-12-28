@@ -304,8 +304,9 @@ type ExactOfText =
  *   `BINARY64` nor `BINARY32`, a bound is a `number` that is not finite, the size's bits are outside
  *   1 to 3,401, a bound rounds to an infinity of the width, or the bounds, the step and the size
  *   cannot hold together, as rounded, in the words of the first of `numberOptionViolations`
- * @throws TypeError if `options` is not an object, an option is of the wrong type, or a refusal is
- *   not an object of the methods its interface names
+ * @throws TypeError if `options` is not an object, gives an option this format does not take,
+ *   `allowIntegralDecimals` among them, an option is of the wrong type, or a refusal is not an
+ *   object of the methods its interface names
  */
 export function floatFormat(options: FloatFormatOptions = {}): FloatFormat {
   const copy = copied(options, OPTIONS);

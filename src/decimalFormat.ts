@@ -242,8 +242,9 @@ const OPTIONS = Object.freeze([
  * @throws RangeError if a length or a bound on digits is out of its range, the size's bits are
  *   outside 1 to 3,401, or the bounds, the step and the size cannot hold together, in the words of
  *   the first of `numberOptionViolations`
- * @throws TypeError if `options` is not an object, an option is of the wrong type, or a refusal is
- *   not an object of the methods its interface names
+ * @throws TypeError if `options` is not an object, gives an option this format does not take, a
+ *   `width` among them, an option is of the wrong type, or a refusal is not an object of the
+ *   methods its interface names
  */
 export function decimalFormat(options: DecimalFormatOptions = {}): DecimalFormat {
   const copy = copied(options, OPTIONS);

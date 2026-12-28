@@ -5,6 +5,7 @@ import {
   DECIMAL_READ_REFUSAL,
   DECIMAL_WRITE_REFUSAL,
   decimalFormat,
+  decimalWriter,
   FLOAT_READ_REFUSAL,
   FLOAT_WRITE_REFUSAL,
   floatFormat,
@@ -13,6 +14,7 @@ import {
   integerFormat,
   JSON_NUMBER_GRAMMAR,
   NumberConstraintError,
+  numberGrammar,
   NumberLimitError,
   numberOptionViolations,
   NumberSyntaxError,
@@ -989,6 +991,34 @@ describe('the options', () => {
       new TypeError('refuseOverflow must be a boolean'),
     );
     expect(() => integerFormat(null as never)).toThrow(new TypeError('options must be an object'));
+  });
+
+  it('refuse an option the format does not take, and pass over one given as undefined', () => {
+    const size = { bits: 8, signed: true };
+    // The README: "`number`, `scan`, `rational` and `complex` take no size"; a width is the float
+    // format's alone; and a name no format has is no option of any.
+    for (const make of [
+      () => rationalFormat({ size } as never),
+      () => complexFormat({ size } as never),
+      () => numberGrammar({ size } as never),
+      () => integerFormat({ width: 'BINARY32' } as never),
+      () => decimalFormat({ width: 'BINARY32' } as never),
+      () => floatFormat({ allowIntegralDecimals: true } as never),
+      () => rationalFormat({ min: d(0n) } as never),
+      () => integerFormat({ refuseOverflow: true } as never),
+      () => decimalWriter({ size } as never),
+      () => floatFormat({ maxLenght: 5 } as never),
+    ]) {
+      expect(make).toThrow(TypeError);
+    }
+    expect(() => complexFormat({ size } as never)).toThrow(
+      new TypeError('size is no option of this format'),
+    );
+    // A size is the float's and the decimal's, which read as with none (The size of an integer).
+    expect(floatFormat({ size }).read('300')).toBe(300);
+    expect(decimalFormat({ size }).isValid('300')).toBe(true);
+    expect(rationalFormat({ size: undefined } as never).isValid('1/2')).toBe(true);
+    expect(integerFormat({ width: undefined } as never).read('7')).toBe(7n);
   });
 
   it('of a float judge the bounds as rounded to its width', () => {

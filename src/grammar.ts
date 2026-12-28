@@ -180,8 +180,9 @@ function grammarReads<F>(judge: (text: string) => F | Fault): Reads<F> {
  * @throws RangeError if a length or a bound on digits is out of its range,
  *   `maxDecimalIntegerDigits` is above `maxIntegerDigits`, or `minLength` is above `maxLength`,
  *   given or by default
- * @throws TypeError if `options` is not an object, a switch is given and is not a boolean, or a
- *   length or a bound is given and is not a number
+ * @throws TypeError if `options` is not an object, gives an option the grammar does not take, a
+ *   size or a bound on the value among them, a switch is given and is not a boolean, or a length or
+ *   a bound is given and is not a number
  */
 export function numberGrammar(options: NumberGrammarOptions = {}): NumberGrammar {
   const { settings, stated } = settledGrammar(copied(options, GRAMMAR_OPTIONS));
