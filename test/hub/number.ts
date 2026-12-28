@@ -224,23 +224,9 @@ function flag(options: Options, option: string): Record<string, boolean> {
 
 /** A refusal the reader's caller refusals give, holding what the library handed them. */
 export class CallerRefusal extends Error {
-  /** Of a size, whether its bound is signed, as the library's refusal of a size keeps it. */
-  declare readonly signed?: boolean;
-
-  constructor(
-    readonly refusal: PortRefusal,
-    signed?: boolean,
-  ) {
+  constructor(readonly refusal: PortRefusal) {
     super('the reader’s caller refusal');
-    if (signed !== undefined) {
-      this.signed = signed;
-    }
   }
-}
-
-/** A caller refusal of a size, keeping whether the size's bound is signed. */
-function sized(made: CallerRefusal, signed: boolean): CallerRefusal {
-  return new CallerRefusal(made.refusal, signed);
 }
 
 /** What the library handed a caller refusal of a read: the text, the range and the format. */
@@ -287,10 +273,7 @@ const INTEGER_READ: IntegerReadRefusal = {
   length: (text, from, to, format, constraint, count, bound) =>
     read({ text, from, to, format }, 'constraint', constraint, { count, bound }),
   size: (text, from, to, format, size) =>
-    sized(
-      read({ text, from, to, format }, 'constraint', 'SIZE', { bound: size.bits }),
-      size.signed,
-    ),
+    read({ text, from, to, format }, 'constraint', 'SIZE', { bound: size.bits }),
   bound: (text, from, to, format, constraint) =>
     read({ text, from, to, format }, 'constraint', constraint),
   limit: (text, from, to, format, limit, bound, index) =>
@@ -301,8 +284,7 @@ const INTEGER_WRITE: IntegerWriteRefusal = {
   syntax: (_text, format, reason, index) => write(format, 'syntax', reason, { index }),
   length: (format, constraint, count, bound) =>
     write(format, 'constraint', constraint, { count, bound }),
-  size: (_text, format, size) =>
-    sized(write(format, 'constraint', 'SIZE', { bound: size.bits }), size.signed),
+  size: (_text, format, size) => write(format, 'constraint', 'SIZE', { bound: size.bits }),
   bound: (_text, format, constraint) => write(format, 'constraint', constraint),
 };
 
