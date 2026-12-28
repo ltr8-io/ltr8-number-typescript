@@ -128,15 +128,23 @@ export function numberFormToDecimal(form: FloatForm): Decimal {
  * {@link NumberLimitError} of `EXPONENT` where its exponent is outside decimal128's.
  */
 export function heldDecimal(form: IntegerForm | FloatForm): Decimal {
-  const { digits, exponent } = decimalDigits(form);
-  if (digits.length > LONGEST) {
-    throw new RangeError(`the form has more than ${String(LONGEST)} digits`);
-  }
-  const value = decimalWithinDecimal128(form, digits, exponent);
+  const value = heldWithin(form);
   if (typeof value === 'bigint') {
     throw new NumberLimitError('EXPONENT', value);
   }
   return value;
+}
+
+/**
+ * The decimal a form is, or the end of decimal128's exponents it is past, as a `bigint`; or a
+ * `RangeError` where it has more digits than any text may.
+ */
+export function heldWithin(form: IntegerForm | FloatForm): Decimal | bigint {
+  const { digits, exponent } = decimalDigits(form);
+  if (digits.length > LONGEST) {
+    throw new RangeError(`the form has more than ${String(LONGEST)} digits`);
+  }
+  return decimalWithinDecimal128(form, digits, exponent);
 }
 
 /**
@@ -347,7 +355,8 @@ function nearestBinary64(mantissa: bigint, exponent: bigint): number {
 
 /**
  * Writes a `number` as text the grammar with every switch on reads back to it: `NaN` as
- * `.nan`, the infinities as `+.inf` and `-.inf`, the zeros as `0.0` and `-0.0`, and any other
+ * `.nan`, the infinities as `.inf` and `-.inf`, each of which `allowSpecialValues` reads with no
+ * other switch, the zeros as `0.0` and `-0.0`, and any other
  * as the shortest decimal that reads back to the same `number`, the host's own, with `.0` after
  * it where it has neither a point nor an exponent, so that the text is a float's and not an
  * integer's. A finite `number` is so written as a number of RFC 8259.
@@ -362,7 +371,7 @@ export function floatText(value: number): string {
     return '.nan';
   }
   if (!Number.isFinite(value)) {
-    return value > 0 ? '+.inf' : '-.inf';
+    return value > 0 ? '.inf' : '-.inf';
   }
   if (value === 0) {
     return Object.is(value, -0) ? '-0.0' : '0.0';

@@ -32,28 +32,49 @@ import { createRequire } from 'node:module';
 
 // The surface is what test/surface.test.ts lists, in both forms of the package.
 const expected = [
+  'COMPLEX_READ_REFUSAL',
+  'COMPLEX_WRITE_REFUSAL',
+  'DECIMAL_READ_REFUSAL',
+  'DECIMAL_WRITE_REFUSAL',
+  'FLOAT_READ_REFUSAL',
+  'FLOAT_WRITE_REFUSAL',
+  'INTEGER_READ_REFUSAL',
+  'INTEGER_WRITE_REFUSAL',
   'JSON_NUMBER_GRAMMAR',
   'NumberConstraintError',
   'NumberLimitError',
   'NumberSyntaxError',
+  'NumberTextError',
+  'RATIONAL_READ_REFUSAL',
+  'RATIONAL_WRITE_REFUSAL',
+  'STANDARD_COMPLEX_FORMAT',
+  'STANDARD_DECIMAL_FORMAT',
+  'STANDARD_FLOAT_FORMAT',
+  'STANDARD_INTEGER_FORMAT',
+  'STANDARD_RATIONAL_FORMAT',
   'bigintToSafeInteger',
   'compareDecimals',
   'compareRationals',
   'complexFormToComplex',
+  'complexFormat',
+  'decimalFormat',
   'decimalFromBigInt',
   'decimalFromNumber',
   'decimalText',
   'decimalToNumber',
+  'decimalWriter',
+  'floatFormat',
   'floatText',
+  'integerFormat',
   'isNumberParserError',
   'numberFormToBigInt',
   'numberFormToDecimal',
   'numberFormToNumber',
   'numberGrammar',
   'numberOptionViolations',
-  'numberParser',
   'rational',
   'rationalFormToRational',
+  'rationalFormat',
   'rationalText',
 ]
   .sort()
@@ -65,6 +86,14 @@ if (Object.keys(esm).sort().join() !== expected) {
 const cjs = createRequire(import.meta.url)('@ltr8/number');
 if (Object.keys(cjs).sort().join() !== expected) {
   throw new Error(`CommonJS: exports ${Object.keys(cjs).join()}`);
+}
+
+// A format reads and writes in both forms.
+for (const [name, lib] of [['ESM', esm], ['CommonJS', cjs]]) {
+  const format = lib.floatFormat();
+  if (format.read('0.1') !== 0.1 || format.write(0.1) !== '0.1') {
+    throw new Error(`${name}: a float format does not read and write`);
+  }
 }
 EOF
 echo "==> loads as an ES module and as CommonJS"

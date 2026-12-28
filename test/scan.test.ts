@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   JSON_NUMBER_GRAMMAR,
+  numberGrammar,
   NumberSyntaxError,
   type NumberGrammar,
   type NumberSyntaxReason,
@@ -85,10 +86,10 @@ describe('a scan', () => {
     expect(JSON_NUMBER_GRAMMAR.tryScan('1.x')).toBeUndefined();
     expect(JSON_NUMBER_GRAMMAR.tryScan('')).toBeUndefined();
     expect(JSON_NUMBER_GRAMMAR.tryScan(12 as unknown as string)).toBeUndefined();
-    expect(JSON_NUMBER_GRAMMAR.tryScan('12', -1)).toBeUndefined();
-    expect(JSON_NUMBER_GRAMMAR.tryScan('12', 3)).toBeUndefined();
-    expect(JSON_NUMBER_GRAMMAR.tryScan('12', 0.5)).toBeUndefined();
-    expect(JSON_NUMBER_GRAMMAR.tryScan('12', Number.NaN)).toBeUndefined();
+    // A range that is none is refused by the quiet scan too, as by every read.
+    for (const from of [-1, 3, 0.5, Number.NaN, null] as readonly unknown[]) {
+      expect(() => JSON_NUMBER_GRAMMAR.tryScan('12', from as number)).toThrow(RangeError);
+    }
   });
 
   it('refuses a text that is no string and a place that is not within it', () => {
@@ -96,12 +97,14 @@ describe('a scan', () => {
       new TypeError('text must be a string'),
     );
     expect(() => JSON_NUMBER_GRAMMAR.scan('12', 0.5)).toThrow(
-      new TypeError('from must be an integer'),
+      new RangeError('from and to must be integers with 0 <= from <= to'),
     );
-    expect(() => JSON_NUMBER_GRAMMAR.scan('12', -1)).toThrow(
-      new RangeError('from must be within the text'),
-    );
+    expect(() => JSON_NUMBER_GRAMMAR.scan('12', -1)).toThrow(RangeError);
     expect(() => JSON_NUMBER_GRAMMAR.scan('12', 3)).toThrow(RangeError);
+    expect(() => JSON_NUMBER_GRAMMAR.scan('12', 0, 3)).toThrow(
+      new RangeError('to must be at most the length of the text'),
+    );
+    expect(() => JSON_NUMBER_GRAMMAR.scan('12', null as unknown as number)).toThrow(RangeError);
   });
 
   it('reads apart from its grammar', () => {
@@ -125,11 +128,22 @@ describe('a scan and a parse', () => {
       const grammar = grammarOf(mask);
       for (const text of texts) {
         const answer = scanned(grammar, text);
-        const [, kind, at] = /^(ends|CHARACTER|END) at (\d+)$/u.exec(answer) ?? [];
+        const [, kind, at] = /^(ends|CHARACTER|END|NAN|INFINITY) at (\d+)$/u.exec(answer) ?? [];
         const index = Number(at);
         const prefix = text.slice(0, index);
         let holds: boolean;
-        if (kind === 'ends') {
+        if (kind === 'NAN' || kind === 'INFINITY') {
+          // Refused for what it is where the grammar with the switch on ends after a special value.
+          const special = numberGrammar({ ...grammar.options, allowSpecialValues: true });
+          const end = special.tryScan(text);
+          holds =
+            !grammar.options.allowSpecialValues &&
+            index === 0 &&
+            end !== undefined &&
+            special.parse(text.slice(0, end)).kind === 'SPECIAL_VALUE' &&
+            (special.parse(text.slice(0, end)) as { special: string }).special ===
+              (kind === 'NAN' ? 'NAN' : 'INFINITY');
+        } else if (kind === 'ends') {
           holds =
             grammar.isValid(prefix) &&
             (index === text.length ||

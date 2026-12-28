@@ -4,13 +4,12 @@ import {
   JSON_NUMBER_GRAMMAR,
   numberFormToDecimal,
   numberGrammar,
-  numberParser,
   NumberConstraintError,
   NumberLimitError,
   NumberSyntaxError,
   type Decimal,
-  type NumberRefusal,
 } from '../src/index.js';
+import { type Refused as Answer, readsOf, refusalOf } from './support.js';
 import { ALL_ON, fuzz, seeded } from './grammars.js';
 
 /**
@@ -35,10 +34,10 @@ const PIECES = [LETTERS, DIGITS, HEX].flatMap((secret) =>
 /** The decimal `unscaled` times ten to the `exponent`. */
 const d = (unscaled: bigint, exponent = 0): Decimal => ({ unscaled, exponent });
 
-const PARSER = numberParser({ grammar: ALL_ON });
-const FINITE = numberParser({ grammar: ALL_ON, refuseOverflow: true });
-const INTEGRAL = numberParser({ grammar: JSON_NUMBER_GRAMMAR, allowIntegralDecimals: true });
-const SHORTEST = numberParser({ grammar: numberGrammar({ minLength: 20 }) });
+const PARSER = readsOf(ALL_ON);
+const FINITE = readsOf(ALL_ON, { refuseOverflow: true });
+const INTEGRAL = readsOf(JSON_NUMBER_GRAMMAR, { allowIntegralDecimals: true });
+const SHORTEST = readsOf(numberGrammar({ minLength: 20 }));
 const SECRET_VALUE = d(BigInt(DIGITS));
 
 function thrown(read: () => unknown): Error {
@@ -70,93 +69,93 @@ function holdsNoPiece(said: readonly string[]): void {
 type Refused = readonly [
   name: string,
   parse: () => unknown,
-  refusal: () => NumberRefusal | undefined,
-  expected: NumberRefusal,
+  refusal: () => Answer | undefined,
+  expected: Answer,
 ];
 
 const SYNTAX: readonly Refused[] = [
   [
     'a grammar, CHARACTER',
     () => JSON_NUMBER_GRAMMAR.parse(`${DIGITS}${LETTERS}`),
-    () => JSON_NUMBER_GRAMMAR.refusal(`${DIGITS}${LETTERS}`),
+    () => refusalOf(JSON_NUMBER_GRAMMAR.parse, `${DIGITS}${LETTERS}`),
     { reason: 'CHARACTER', index: DIGITS.length },
   ],
   [
     'a grammar, END',
     () => ALL_ON.parse(`${DIGITS}.${DIGITS}e+`),
-    () => ALL_ON.refusal(`${DIGITS}.${DIGITS}e+`),
+    () => refusalOf(ALL_ON.parse, `${DIGITS}.${DIGITS}e+`),
     { reason: 'END', index: 2 * DIGITS.length + 3 },
   ],
   [
     'a scan from a place in a larger text',
     () => ALL_ON.scan(`${LETTERS}${DIGITS}.${LETTERS}`, LETTERS.length),
-    () => ALL_ON.scanRefusal(`${LETTERS}${DIGITS}.${LETTERS}`, LETTERS.length),
+    () => refusalOf(ALL_ON.scan, `${LETTERS}${DIGITS}.${LETTERS}`, LETTERS.length),
     { reason: 'CHARACTER', index: LETTERS.length + DIGITS.length + 1 },
   ],
   [
     'a rational',
     () => ALL_ON.parseRational(`${DIGITS}/${LETTERS}`),
-    () => ALL_ON.rationalRefusal(`${DIGITS}/${LETTERS}`),
+    () => refusalOf(ALL_ON.parseRational, `${DIGITS}/${LETTERS}`),
     { reason: 'CHARACTER', index: DIGITS.length + 1 },
   ],
   [
     'a complex number',
     () => ALL_ON.parseComplex(`${DIGITS}+${LETTERS}`),
-    () => ALL_ON.complexRefusal(`${DIGITS}+${LETTERS}`),
+    () => refusalOf(ALL_ON.parseComplex, `${DIGITS}+${LETTERS}`),
     { reason: 'CHARACTER', index: DIGITS.length + 1 },
   ],
   [
     'a safe integer, CHARACTER',
     () => PARSER.parseSafeInteger(`${DIGITS}${LETTERS}`),
-    () => PARSER.safeIntegerRefusal(`${DIGITS}${LETTERS}`),
+    () => refusalOf(PARSER.parseSafeInteger, `${DIGITS}${LETTERS}`),
     { reason: 'CHARACTER', index: DIGITS.length },
   ],
   [
     'a safe integer, DECIMAL',
     () => PARSER.parseSafeInteger(`${DIGITS}.${DIGITS}`),
-    () => PARSER.safeIntegerRefusal(`${DIGITS}.${DIGITS}`),
+    () => refusalOf(PARSER.parseSafeInteger, `${DIGITS}.${DIGITS}`),
     { reason: 'DECIMAL', index: DIGITS.length },
   ],
   [
     'an int64, SPECIAL_VALUE',
     () => PARSER.parseInt64('-.inf'),
-    () => PARSER.int64Refusal('-.inf'),
+    () => refusalOf(PARSER.parseInt64, '-.inf'),
     { reason: 'SPECIAL_VALUE', index: 0 },
   ],
   [
     'a number, END',
     () => PARSER.parseNumber(`${DIGITS}e`),
-    () => PARSER.numberRefusal(`${DIGITS}e`),
+    () => refusalOf(PARSER.parseNumber, `${DIGITS}e`),
     { reason: 'END', index: DIGITS.length + 1 },
   ],
   [
     'a hexadecimal float, CHARACTER',
     () => PARSER.parseHexFloat(`0x${HEX}${LETTERS}`),
-    () => PARSER.hexFloatRefusal(`0x${HEX}${LETTERS}`),
+    () => refusalOf(PARSER.parseHexFloat, `0x${HEX}${LETTERS}`),
     { reason: 'CHARACTER', index: HEX.length + 2 },
   ],
   [
     'a hexadecimal float, END',
     () => PARSER.parseHexFloat(`0x${HEX}.${HEX}p`),
-    () => PARSER.hexFloatRefusal(`0x${HEX}.${HEX}p`),
+    () => refusalOf(PARSER.parseHexFloat, `0x${HEX}.${HEX}p`),
     { reason: 'END', index: 2 * HEX.length + 4 },
   ],
   [
     'a bigint, DECIMAL',
     () => PARSER.parseBigInt(`${DIGITS}.${DIGITS}`),
-    () => PARSER.bigIntRefusal(`${DIGITS}.${DIGITS}`),
+    () => refusalOf(PARSER.parseBigInt, `${DIGITS}.${DIGITS}`),
     { reason: 'DECIMAL', index: DIGITS.length },
   ],
   [
     'a bigint of an integral decimal, DECIMAL',
     () => INTEGRAL.parseBigInt(`${DIGITS}.${DIGITS}`),
-    () => INTEGRAL.bigIntRefusal(`${DIGITS}.${DIGITS}`),
+    () => refusalOf(INTEGRAL.parseBigInt, `${DIGITS}.${DIGITS}`),
     { reason: 'DECIMAL', index: DIGITS.length },
   ],
   [
     'a decimal, CHARACTER',
     () => PARSER.parseDecimal(`${DIGITS}.${LETTERS}`),
-    () => PARSER.decimalRefusal(`${DIGITS}.${LETTERS}`),
+    () => refusalOf(PARSER.parseDecimal, `${DIGITS}.${LETTERS}`),
     { reason: 'CHARACTER', index: DIGITS.length + 1 },
   ],
 ];
@@ -165,109 +164,109 @@ const CONSTRAINT: readonly Refused[] = [
   [
     'a grammar, MIN_LENGTH',
     () => numberGrammar({ minLength: 20 }).parse(DIGITS),
-    () => numberGrammar({ minLength: 20 }).refusal(DIGITS),
-    { constraint: 'MIN_LENGTH', bound: 20 },
+    () => refusalOf(numberGrammar({ minLength: 20 }).parse, DIGITS),
+    { constraint: 'MIN_LENGTH', bound: 20, count: DIGITS.length },
   ],
   [
     'a grammar, MAX_LENGTH',
     () => JSON_NUMBER_GRAMMAR.parse(`${DIGITS.repeat(20)}${LETTERS}`),
-    () => JSON_NUMBER_GRAMMAR.refusal(`${DIGITS.repeat(20)}${LETTERS}`),
-    { constraint: 'MAX_LENGTH', bound: 128 },
+    () => refusalOf(JSON_NUMBER_GRAMMAR.parse, `${DIGITS.repeat(20)}${LETTERS}`),
+    { constraint: 'MAX_LENGTH', bound: 128, count: 171 },
   ],
   [
     'a rational, MAX_LENGTH',
     () => JSON_NUMBER_GRAMMAR.parseRational(`${DIGITS.repeat(20)}/${LETTERS}`),
-    () => JSON_NUMBER_GRAMMAR.rationalRefusal(`${DIGITS.repeat(20)}/${LETTERS}`),
-    { constraint: 'MAX_LENGTH', bound: 128 },
+    () => refusalOf(JSON_NUMBER_GRAMMAR.parseRational, `${DIGITS.repeat(20)}/${LETTERS}`),
+    { constraint: 'MAX_LENGTH', bound: 128, count: 172 },
   ],
   [
     'a complex number, MAX_LENGTH',
     () => JSON_NUMBER_GRAMMAR.parseComplex(`${DIGITS.repeat(20)}i`),
-    () => JSON_NUMBER_GRAMMAR.complexRefusal(`${DIGITS.repeat(20)}i`),
-    { constraint: 'MAX_LENGTH', bound: 128 },
+    () => refusalOf(JSON_NUMBER_GRAMMAR.parseComplex, `${DIGITS.repeat(20)}i`),
+    { constraint: 'MAX_LENGTH', bound: 128, count: 161 },
   ],
   [
-    'a parser, MIN_LENGTH',
+    'a format, MIN_LENGTH',
     () => SHORTEST.parseInt64(DIGITS),
-    () => SHORTEST.int64Refusal(DIGITS),
-    { constraint: 'MIN_LENGTH', bound: 20 },
+    () => refusalOf(SHORTEST.parseInt64, DIGITS),
+    { constraint: 'MIN_LENGTH', bound: 20, count: DIGITS.length },
   ],
   [
-    'a parser, MAX_LENGTH of the text',
+    'a format, MAX_LENGTH of the text',
     () => PARSER.parseNumber(`${DIGITS.repeat(200)}${LETTERS}`),
-    () => PARSER.numberRefusal(`${DIGITS.repeat(200)}${LETTERS}`),
-    { constraint: 'MAX_LENGTH', bound: 1024 },
+    () => refusalOf(PARSER.parseNumber, `${DIGITS.repeat(200)}${LETTERS}`),
+    { constraint: 'MAX_LENGTH', bound: 1024, count: 1611 },
   ],
   [
     'a bigint of an integral decimal, MAX_LENGTH of its digits',
     () => INTEGRAL.parseBigInt(`${DIGITS}e200`),
-    () => INTEGRAL.bigIntRefusal(`${DIGITS}e200`),
+    () => refusalOf(INTEGRAL.parseBigInt, `${DIGITS}e200`),
     { constraint: 'MAX_LENGTH', bound: 128 },
   ],
   [
     'a number, REFUSE_OVERFLOW',
     () => FINITE.parseNumber(`${DIGITS}e999`),
-    () => FINITE.numberRefusal(`${DIGITS}e999`),
+    () => refusalOf(FINITE.parseNumber, `${DIGITS}e999`),
     { constraint: 'REFUSE_OVERFLOW' },
   ],
   [
     'a binary32, REFUSE_OVERFLOW',
     () => FINITE.parseBinary32(`${DIGITS}e99`),
-    () => FINITE.binary32Refusal(`${DIGITS}e99`),
+    () => refusalOf(FINITE.parseBinary32, `${DIGITS}e99`),
     { constraint: 'REFUSE_OVERFLOW' },
   ],
   [
     'a hexadecimal binary32, REFUSE_OVERFLOW',
     () => FINITE.parseHexFloat32(`0x${HEX}p999`),
-    () => FINITE.hexFloat32Refusal(`0x${HEX}p999`),
+    () => refusalOf(FINITE.parseHexFloat32, `0x${HEX}p999`),
     { constraint: 'REFUSE_OVERFLOW' },
   ],
   [
     'a decimal, MIN',
-    () => numberParser({ grammar: ALL_ON, min: d(1n, 9) }).parseDecimal(DIGITS),
-    () => numberParser({ grammar: ALL_ON, min: d(1n, 9) }).decimalRefusal(DIGITS),
+    () => readsOf(ALL_ON, { min: d(1n, 9) }).parseDecimal(DIGITS),
+    () => refusalOf(readsOf(ALL_ON, { min: d(1n, 9) }).parseDecimal, DIGITS),
     { constraint: 'MIN' },
   ],
   [
     'a number, EXCLUSIVE_MIN',
-    () => numberParser({ grammar: ALL_ON, exclusiveMin: SECRET_VALUE }).parseNumber(DIGITS),
-    () => numberParser({ grammar: ALL_ON, exclusiveMin: SECRET_VALUE }).numberRefusal(DIGITS),
+    () => readsOf(ALL_ON, { exclusiveMin: SECRET_VALUE }).parseNumber(DIGITS),
+    () => refusalOf(readsOf(ALL_ON, { exclusiveMin: SECRET_VALUE }).parseNumber, DIGITS),
     { constraint: 'EXCLUSIVE_MIN' },
   ],
   [
     'a bigint, MAX',
-    () => numberParser({ grammar: ALL_ON, max: d(1n) }).parseBigInt(DIGITS),
-    () => numberParser({ grammar: ALL_ON, max: d(1n) }).bigIntRefusal(DIGITS),
+    () => readsOf(ALL_ON, { max: d(1n) }).parseBigInt(DIGITS),
+    () => refusalOf(readsOf(ALL_ON, { max: d(1n) }).parseBigInt, DIGITS),
     { constraint: 'MAX' },
   ],
   [
     'a safe integer, EXCLUSIVE_MAX',
-    () => numberParser({ grammar: ALL_ON, exclusiveMax: SECRET_VALUE }).parseSafeInteger(DIGITS),
-    () => numberParser({ grammar: ALL_ON, exclusiveMax: SECRET_VALUE }).safeIntegerRefusal(DIGITS),
+    () => readsOf(ALL_ON, { exclusiveMax: SECRET_VALUE }).parseSafeInteger(DIGITS),
+    () => refusalOf(readsOf(ALL_ON, { exclusiveMax: SECRET_VALUE }).parseSafeInteger, DIGITS),
     { constraint: 'EXCLUSIVE_MAX' },
   ],
   [
     'an int64, MULTIPLE_OF',
-    () => numberParser({ grammar: ALL_ON, multipleOf: d(1n, 3) }).parseInt64(DIGITS),
-    () => numberParser({ grammar: ALL_ON, multipleOf: d(1n, 3) }).int64Refusal(DIGITS),
+    () => readsOf(ALL_ON, { multipleOf: d(1n, 3) }).parseInt64(DIGITS),
+    () => refusalOf(readsOf(ALL_ON, { multipleOf: d(1n, 3) }).parseInt64, DIGITS),
     { constraint: 'MULTIPLE_OF' },
   ],
   [
     'a binary32, MULTIPLE_OF',
-    () => numberParser({ grammar: ALL_ON, multipleOf: d(1n, 3) }).parseBinary32(DIGITS),
-    () => numberParser({ grammar: ALL_ON, multipleOf: d(1n, 3) }).binary32Refusal(DIGITS),
+    () => readsOf(ALL_ON, { multipleOf: d(1n, 3) }).parseBinary32(DIGITS),
+    () => refusalOf(readsOf(ALL_ON, { multipleOf: d(1n, 3) }).parseBinary32, DIGITS),
     { constraint: 'MULTIPLE_OF' },
   ],
   [
     'a hexadecimal float, MAX',
-    () => numberParser({ grammar: ALL_ON, max: d(1n) }).parseHexFloat(`0x${HEX}p0`),
-    () => numberParser({ grammar: ALL_ON, max: d(1n) }).hexFloatRefusal(`0x${HEX}p0`),
+    () => readsOf(ALL_ON, { max: d(1n) }).parseHexFloat(`0x${HEX}p0`),
+    () => refusalOf(readsOf(ALL_ON, { max: d(1n) }).parseHexFloat, `0x${HEX}p0`),
     { constraint: 'MAX' },
   ],
   [
     'a hexadecimal binary32, MIN',
-    () => numberParser({ grammar: ALL_ON, min: d(0n) }).parseHexFloat32(`-0x${HEX}p0`),
-    () => numberParser({ grammar: ALL_ON, min: d(0n) }).hexFloat32Refusal(`-0x${HEX}p0`),
+    () => readsOf(ALL_ON, { min: d(0n) }).parseHexFloat32(`-0x${HEX}p0`),
+    () => refusalOf(readsOf(ALL_ON, { min: d(0n) }).parseHexFloat32, `-0x${HEX}p0`),
     { constraint: 'MIN' },
   ],
 ];
@@ -276,19 +275,19 @@ const LIMIT: readonly Refused[] = [
   [
     'a safe integer, RANGE',
     () => PARSER.parseSafeInteger(DIGITS.repeat(3)),
-    () => PARSER.safeIntegerRefusal(DIGITS.repeat(3)),
+    () => refusalOf(PARSER.parseSafeInteger, DIGITS.repeat(3)),
     { limit: 'RANGE', bound: 2n ** 53n - 1n, index: 0 },
   ],
   [
     'an int64, RANGE',
     () => PARSER.parseInt64(`-${DIGITS.repeat(3)}`),
-    () => PARSER.int64Refusal(`-${DIGITS.repeat(3)}`),
+    () => refusalOf(PARSER.parseInt64, `-${DIGITS.repeat(3)}`),
     { limit: 'RANGE', bound: -(2n ** 63n), index: 0 },
   ],
   [
     'a decimal, EXPONENT',
     () => PARSER.parseDecimal(`${DIGITS}e-${DIGITS}`),
-    () => PARSER.decimalRefusal(`${DIGITS}e-${DIGITS}`),
+    () => refusalOf(PARSER.parseDecimal, `${DIGITS}e-${DIGITS}`),
     { limit: 'EXPONENT', bound: -6176n },
   ],
 ];
@@ -347,13 +346,6 @@ describe('a refusal of a text', () => {
       INTEGRAL.parseBigInt,
       PARSER.parseDecimal,
     ];
-    const constraints = new Set([
-      new NumberConstraintError('MAX_LENGTH', 128).message,
-      new NumberConstraintError('MAX_LENGTH', 128, 'DIGITS').message,
-      new NumberConstraintError('MAX_LENGTH', 1024).message,
-      new NumberConstraintError('MAX_LENGTH', 1024, 'DIGITS').message,
-      new NumberConstraintError('REFUSE_OVERFLOW').message,
-    ]);
     let refused = 0;
     for (let n = 0; n < 3000; n++) {
       const text = fuzz(random) + String.fromCharCode(Math.floor(random() * 0x10000));
@@ -369,7 +361,10 @@ describe('a refusal of a text', () => {
           expect(error.message).toBe(new NumberSyntaxError(error.reason, error.index).message);
         } else if (error instanceof NumberConstraintError) {
           refused++;
-          expect(constraints).toContain(error.message);
+          expect(['MAX_LENGTH', 'REFUSE_OVERFLOW']).toContain(error.constraint);
+          expect(error.message).toBe(
+            new NumberConstraintError(error.constraint, error.bound, error.count).message,
+          );
         } else if (error instanceof NumberLimitError) {
           refused++;
           expect(error.message).toBe(

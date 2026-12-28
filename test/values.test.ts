@@ -308,7 +308,7 @@ describe('numberFormToNumber', () => {
 describe('floatText', () => {
   const texts: readonly (readonly [number, string])[] = [
     [Number.NaN, '.nan'],
-    [Number.POSITIVE_INFINITY, '+.inf'],
+    [Number.POSITIVE_INFINITY, '.inf'],
     [Number.NEGATIVE_INFINITY, '-.inf'],
     [0, '0.0'],
     [-0, '-0.0'],

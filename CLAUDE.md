@@ -1,9 +1,10 @@
 # @ltr8/number — a number's text and its value
 
-A TypeScript library that reads a number's text in full and gives its exact value: RFC 8259's
-`number`, and the forms other standards define. Its runtime dependencies are of the ltr8 family
-alone. It has one, `@ltr8/unicode-units`, which counts a text in code points, and
-`scripts/smoke.sh` checks that the archive installs nothing but itself and that.
+A TypeScript library that reads a number's text in full and gives its exact value, and writes a
+value back as text, by a format a type: RFC 8259's `number`, and the forms other standards define.
+Its runtime dependencies are of the ltr8 family alone. It has one, `@ltr8/unicode-units`, which
+counts a text in code points, and `scripts/smoke.sh` checks that the archive installs nothing but
+itself and that.
 
 `README.md` is the account a consumer reads.
 
@@ -210,11 +211,13 @@ Each is easy to break silently; the test that holds it is named.
   by every read but a scan, as a constraint and never as a syntax error. `minLength` and `maxLength`
   count the text's code points, a lone surrogate counting one, so that every port refuses the same
   texts, and `maxLength` is 1 to 1,024, 128 by default. A text is counted by ltr8-unicode-units'
-  bounds, no further than the answer needs, so a long text costs what the bound does. A refusal
-  for a length carries the `bound` it was held to. `README.md` states the figures
-  (`length.test.ts`).
-- **A short text makes no long number**: `parseBigInt` of a decimal holds `maxLength` on the digits
-  of the integer written out too, before it is made. `parseDecimal` holds the power of ten of the
+  bounds, no further than the answer needs, so a quiet read or a check costs what the bound does;
+  a refusal counts the text once. A refusal for a length carries the `bound` it was held to and
+  the `count`, but an integer whose digits written out broke `maxLength`, which has no count.
+  `README.md` states the figures (`length.test.ts`).
+- **A short text makes no long number**: the integer format with `allowIntegralDecimals` holds
+  `maxLength` on the digits of the integer written out too, before it is made. The decimal format
+  holds the power of ten of the
   value's leading digit to decimal128's, -6,176 to 6,144, judged from the digits and the exponent
   before the value is made, and refuses past it for the limit `EXPONENT`; a zero is always read,
   its exponent clamped at -6,176 (ltr8-io/ltr8-number#50). A form, which does not say what grammar
@@ -222,42 +225,50 @@ Each is easy to break silently; the test that holds it is named.
   `values.test.ts`).
 - **Equal values read equal, and a form keeps what was written** (`grammar.test.ts`,
   `values.test.ts`).
-- **A bound and a step judge the exact value of the text**, never the float it rounds to, so the
-  reads of one text agree (`constraints.test.ts`, `float.test.ts`).
+- **A bound and a step of an integer and a decimal judge the exact value of the text.** A float's
+  bounds are rounded once to its width where the format is made, and judge the float; its step
+  judges the exact value; and a NaN under either is refused `NAN` (ltr8-io/ltr8-number#93;
+  `constraints.test.ts`, `float.test.ts`).
 - **A hostile exponent builds no large integer**: `1e999999999` is judged by its digits and its
-  exponent, and `0x1p999999999` by its size (`constraints.test.ts`, `refusal.test.ts`,
-  `float.test.ts`).
+  exponent, and `0x1p999999999` by its size (`constraints.test.ts`, `float.test.ts`).
 - **A read answers its value or its refusal, and never the host's error**, whatever the text's
   length (`length.test.ts`).
 - **Every figure an option is held to is one that every host holds with no code of its own.** A
   bound or a step has at most 1,024 digits and an exponent of -8,192 to 8,192, and one past either
-  makes no parser (`constraints.test.ts`). A higher figure is not one to change alone: where it
+  makes no format (`constraints.test.ts`). A higher figure is not one to change alone: where it
   needs a chunked read, or a rule for one host, it is too high.
 - **A refusal is one of three kinds**, by what its receiver must do: a `NumberSyntaxError` changes
   the text, a `NumberConstraintError` moves an option, and a `NumberLimitError` stores the value
   another way. A limit is one the hub's README lists under `## The limits`, `RANGE` of an integer
   and `EXPONENT` of a decimal, and carries its `bound` as a `bigint` and the case's index; a
-  constraint carries the `bound` of a length alone. `NumberParserError` is the union and
+  constraint carries the `bound` and the `count` of a length, and the `bound` and `signed` of a
+  size. `NumberParserError` is the union and
   `isNumberParserError` its guard (ltr8-io-standards `docs/limits.md`). `test/hub/number.test.ts`
   reads the README's list through `suiteLimits` and holds every case refused for one to the limit
   kind (`kinds.test.ts`, `test/hub/number.test.ts`).
-- **Only the four reads of a float round**: `parseNumber`, `parseBinary32`, `parseHexFloat` and
-  `parseHexFloat32`, each to the nearest, which past the greatest is an infinity. With
-  `refuseOverflow` a finite text that rounds to one is refused for the constraint
-  `REFUSE_OVERFLOW`, and an integer past its target is always the limit `RANGE` (`parser.test.ts`,
-  `float.test.ts`).
+- **Only the reads of the float format round**, `read` and `readHexFloat`, each to the nearest of
+  its width, which past the greatest is an infinity. A format that reads no infinity, or one given
+  `refuseOverflow`, refuses a finite text that rounds to one for the constraint `REFUSE_OVERFLOW`,
+  and an integer past its target is always the limit `RANGE` (`parser.test.ts`, `float.test.ts`).
+- **A write is judged by the format's own read**: the text it spells is held to the length, the
+  size, the bounds and the step, so a format writes nothing it would not read, and what it writes
+  reads back to the value (`format.test.ts`, `length.test.ts`).
+- **A format reads each option once, and a value once**: the options into a copy where the format
+  is made, each method of a refusal into a frozen record called by `Reflect.apply`, and a value
+  field by field into a snapshot that the write judges and spells. A refusal is handed the text,
+  never the value (`format.test.ts`, `decimal-writer.test.ts`).
+- **A check catches nothing**: no source file has a `try`, which ESLint refuses, so a check judges
+  a value into a fault and answers from it (`eslint.config.js`).
 - **A scan gives back nothing it took**: `1.` refuses, and does not end at the `1`
   (`scan.test.ts`).
 - **A binary32 is rounded twice**, to the binary64 and then by `Math.fround`, which the hub's
   `docs/differences.md` lists. `test/hub/number.test.ts` reads that list and holds the port to it, and
   holds the answer to be a binary32, so
   `scripts/fetch-references.sh` fetches the page beside the suite.
-- **A refusal as data is the one the error carries**, of the functions and of a parser alike
-  (`refusal.test.ts`).
 - **A refusal holds nothing of the input**, safe to log: a message states the reason and the
   index, the option and the bound of one on a length, or the limit and its bound, and no character
-  of the text and no value it writes; no field of an error or of a refusal returns the text, and no
-  error has a cause. A caller that shows the text quotes it with ltr8-unicode-units' `quote`
+  of the text and no value it writes; no field of an error returns the text, and no error has a
+  cause. A caller that shows the text quotes it with ltr8-unicode-units' `quote`
   (`no-input.test.ts`, `syntax-error.test.ts`).
 - **Every case of the hub's suite runs and passes, skipping none** (`test/hub/number.test.ts`). A
   failing case is a defect of the library or of the case, and either is an issue at the hub: neither
