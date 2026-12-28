@@ -29,4 +29,21 @@ export default defineConfig(
       ],
     },
   },
+  {
+    // A check never throws for a value's shape and catches nothing, so that a stack overflow or a
+    // bug of the library is never turned into false (the third rule of the fix round). No source
+    // file of the library holds a try: each read judges a text into a fault, and each check and
+    // quiet read answers from the fault.
+    files: ['src/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'TryStatement',
+          message:
+            'A check catches nothing (rule 3): judge the value into a fault and answer from it.',
+        },
+      ],
+    },
+  },
 );

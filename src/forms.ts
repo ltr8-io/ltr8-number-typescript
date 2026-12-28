@@ -63,8 +63,9 @@ export interface FloatForm {
 export type NumberForm = SpecialValueForm | IntegerForm | BasedIntegerForm | FloatForm;
 
 /**
- * `rational = [lead-sign] decimal-natural "/" denominator`. The sign is the numerator's. The
- * denominator has no sign and no leading zero and is never `0`; the numerator may be `0`.
+ * `rational = [lead-sign] natural "/" denominator`. The sign is the numerator's. The
+ * denominator has no sign and is never zero, and has no leading zero but where the grammar has
+ * `allowLeadingZeros`; the numerator may be `0`.
  */
 export interface RationalForm {
   readonly sign?: NumberSign;
@@ -73,10 +74,12 @@ export interface RationalForm {
 }
 
 /**
- * `complex`, in either of its two forms. `4i` and `-2.5j` have an imaginary part alone:
+ * `complex`, in any of its three forms. `4i` and `-2.5j` have an imaginary part alone:
  * `realSign` and `realMagnitude` are absent and the sign written, if any, is `imaginarySign`.
  * `3+4i` has both parts: `realMagnitude` is present, `realSign` is the sign the text opens with,
- * and `imaginarySign`, the sign between the parts, is always present.
+ * and `imaginarySign`, the sign between the parts, is always present. `42` and `-3.14` have a
+ * real part alone: `imaginarySign` and `imaginaryMagnitude` are absent and the sign written, if
+ * any, is `realSign`. A part not written is absent.
  *
  * A magnitude is unsigned text as written, an integer or a float of the grammar that read it.
  */
@@ -84,5 +87,5 @@ export interface ComplexForm {
   readonly realSign?: NumberSign;
   readonly realMagnitude?: string;
   readonly imaginarySign?: NumberSign;
-  readonly imaginaryMagnitude: string;
+  readonly imaginaryMagnitude?: string;
 }

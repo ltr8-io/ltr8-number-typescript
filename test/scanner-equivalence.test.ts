@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { numberParser, NumberSyntaxError } from '../src/index.js';
+import { NumberConstraintError, NumberSyntaxError } from '../src/index.js';
+import { readsOf } from './support.js';
 import type {
   ComplexForm,
   ExponentPart,
@@ -23,7 +24,7 @@ import { ALL_ON, everyString, seeded, show } from './grammars.js';
  *
  * Where a change to the grammar makes these disagree on purpose, the oracle is changed first.
  */
-const PARSER = numberParser({ grammar: ALL_ON });
+const PARSER = readsOf(ALL_ON);
 
 const DIGITS = '[0-9](?:_?[0-9])*';
 const DECIMAL_NATURAL = '0|[1-9](?:_?[0-9])*';
@@ -64,6 +65,7 @@ const COMPLEX_TWO_PART = whole(
   `(?<sign1>[+-])?(?<mag1>${MAGNITUDE})(?<sign2>[+-])(?<mag2>${MAGNITUDE})(?<unit>[ij])`,
 );
 const COMPLEX_IMAGINARY_ONLY = whole(`(?<sign1>[+-])?(?<mag1>${MAGNITUDE})(?<unit>[ij])`);
+const COMPLEX_REAL_ONLY = whole(`(?<sign1>[+-])?(?<mag1>${MAGNITUDE})`);
 
 type Groups = Record<string, string | undefined>;
 
@@ -177,6 +179,14 @@ function oracleComplex(text: string): ComplexForm | undefined {
       imaginaryMagnitude: only.mag1 ?? '',
     };
   }
+  const real = groups(COMPLEX_REAL_ONLY, text);
+  if (real !== undefined) {
+    const written = sign(real.sign1).sign;
+    return {
+      ...(written === undefined ? {} : { realSign: written }),
+      realMagnitude: real.mag1 ?? '',
+    };
+  }
   return undefined;
 }
 
@@ -246,7 +256,7 @@ const RATIONAL_PRODUCTION: Production = {
   endings: ['', '0', '1', '/1', '0/1'],
 };
 const COMPLEX_PRODUCTION: Production = {
-  pattern: anyOf([COMPLEX_TWO_PART, COMPLEX_IMAGINARY_ONLY]),
+  pattern: anyOf([COMPLEX_TWO_PART, COMPLEX_IMAGINARY_ONLY, COMPLEX_REAL_ONLY]),
   endings: ['', 'i', '0i'],
 };
 
@@ -273,11 +283,17 @@ function expectedIndex(production: Production, text: string): number {
   return low;
 }
 
-/** What a `parse...` answers: the form, or the reason and the index it refuses with. */
+/**
+ * What a `parse...` answers: the form, or the reason and the index it refuses with, or the
+ * constraint of a hexadecimal float that rounds to an infinity.
+ */
 function parsed(parse: (text: string) => unknown, text: string): string {
   try {
     return show(parse(text));
   } catch (error) {
+    if (error instanceof NumberConstraintError) {
+      return error.constraint;
+    }
     if (!(error instanceof NumberSyntaxError)) {
       throw error;
     }
@@ -285,10 +301,19 @@ function parsed(parse: (text: string) => unknown, text: string): string {
   }
 }
 
-/** What the oracle has a `parse...` answer. */
+/**
+ * What the oracle has a `parse...` answer: of a form other than `number`, a special value whole is
+ * refused for what it is, which the form holds none of; and a hexadecimal float that rounds to an
+ * infinity is refused for the overflow, since its read reads none.
+ */
 function expected(form: unknown, production: Production, text: string): string {
   if (form !== undefined) {
-    return show(form);
+    return form === Number.POSITIVE_INFINITY || form === Number.NEGATIVE_INFINITY
+      ? 'REFUSE_OVERFLOW'
+      : show(form);
+  }
+  if (production !== NUMBER_PRODUCTION && oracleParse(text)?.kind === 'SPECIAL_VALUE') {
+    return 'SPECIAL_VALUE at 0';
   }
   const index = expectedIndex(production, text);
   return `${index === text.length ? 'END' : 'CHARACTER'} at ${String(index)}`;
@@ -325,10 +350,12 @@ function disagreements(texts: Iterable<string>): string[] {
       ],
     ] as const;
     for (const [name, form, production, parse, tryParse, is] of forms) {
-      if (show(form) !== show(tryParse(text))) {
+      const infinite = form === Number.POSITIVE_INFINITY || form === Number.NEGATIVE_INFINITY;
+      if (show(infinite ? undefined : form) !== show(tryParse(text))) {
         wrong.push(`tryParse${name}("${text}")`);
       }
-      if ((form !== undefined) !== is(text)) {
+      // A hexadecimal float that overflows has the form, which `isHexFloat` answers of alone.
+      if ((form !== undefined && (name === 'HexFloat' || !infinite)) !== is(text)) {
         wrong.push(`is${name}("${text}")`);
       }
       const answer = parsed(parse, text);

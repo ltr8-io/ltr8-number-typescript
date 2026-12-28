@@ -35,13 +35,22 @@ import type {
  * The `*Form` functions decompose a text a rule has read in full, by the same rules.
  */
 
-/** The five switches of a grammar, each decided. */
+/**
+ * The seven switches of a grammar, each decided, and its three bounds on digits, each the most
+ * digits of its run, or `Infinity` where it is not set. `decimalIntegerDigits` is
+ * `integerDigits` where `maxDecimalIntegerDigits` is not set.
+ */
 export interface Switches {
   readonly allowPlusSign: boolean;
   readonly allowLeadingPoint: boolean;
   readonly allowSeparators: boolean;
   readonly allowRadixPrefixes: boolean;
   readonly allowSpecialValues: boolean;
+  readonly allowLeadingZeros: boolean;
+  readonly refuseExponent: boolean;
+  readonly integerDigits: number;
+  readonly decimalIntegerDigits: number;
+  readonly fractionDigits: number;
 }
 
 type Radix = 2 | 8 | 10 | 16;
@@ -131,16 +140,83 @@ function digits(t: string, at: number, radix: Radix, g: Switches): number {
   }
 }
 
-/** `decimal-natural = "0" / nonzero-digit *( [sep] DIGIT )`: nothing continues a leading `0`. */
-function decimalNatural(t: string, at: number, g: Switches): number {
+/**
+ * `digits` of decimal digits, of at most `most` of them: the digit past the bound is refused, and
+ * so is a separator after the last digit the bound admits, which is a promise of one more.
+ */
+function boundedDigits(t: string, at: number, most: number, g: Switches): number {
+  if (!isDigit(t.charCodeAt(at), 10)) {
+    return ~at;
+  }
+  let count = 1;
+  at += 1;
+  for (;;) {
+    const unit = t.charCodeAt(at);
+    if (isDigit(unit, 10)) {
+      if (count === most) {
+        return ~at;
+      }
+      count += 1;
+      at += 1;
+    } else if (unit === SEPARATOR && g.allowSeparators) {
+      if (count === most || !isDigit(t.charCodeAt(at + 1), 10)) {
+        return count === most ? ~at : ~(at + 1);
+      }
+      count += 1;
+      at += 2;
+    } else {
+      return at;
+    }
+  }
+}
+
+/** The digits of `from` to `to` of `t`, its separators not counted. */
+function digitCount(t: string, from: number, to: number): number {
+  let count = 0;
+  for (let i = from; i < to; i++) {
+    if (t.charCodeAt(i) !== SEPARATOR) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * `natural = "0" / nonzero-digit *( [sep] DIGIT )`, nothing continuing a leading `0`; or, with
+ * `allowLeadingZeros`, any run of `digits`. Of at most `most` digits.
+ */
+function natural(t: string, at: number, g: Switches, most = Number.POSITIVE_INFINITY): number {
+  if (g.allowLeadingZeros) {
+    return boundedDigits(t, at, most, g);
+  }
   if (is(t, at, ZERO)) {
     return at + 1;
   }
-  return denominator(t, at, g);
+  const unit = t.charCodeAt(at);
+  if (!(unit >= ONE && unit <= NINE)) {
+    return ~at;
+  }
+  return boundedDigits(t, at, most, g);
 }
 
-/** `denominator = nonzero-digit *( [sep] DIGIT )`. */
+/**
+ * `denominator = nonzero-digit *( [sep] DIGIT )`; or, with `allowLeadingZeros`, a run of digits
+ * that is not all zeros, a run of zeros alone refused at its first character.
+ */
 function denominator(t: string, at: number, g: Switches): number {
+  if (g.allowLeadingZeros) {
+    const end = digits(t, at, 10, g);
+    if (end < 0) {
+      return end;
+    }
+    for (let i = at; i < end; i++) {
+      const unit = t.charCodeAt(i);
+      if (unit !== ZERO && unit !== SEPARATOR) {
+        return end;
+      }
+    }
+    return ~at;
+  }
   const unit = t.charCodeAt(at);
   if (!(unit >= ONE && unit <= NINE)) {
     return ~at;
@@ -158,9 +234,14 @@ function sign(t: string, at: number): number {
   return is(t, at, PLUS) || is(t, at, MINUS) ? at + 1 : at;
 }
 
-/** `[exponent]`, `exponent = ( "e" / "E" ) [sign] digits`. */
+/** Whether an exponent's letter stands at `at`: never under `refuseExponent`. */
+function isExponent(t: string, at: number, g: Switches): boolean {
+  return !g.refuseExponent && (is(t, at, LOWER_E) || is(t, at, UPPER_E));
+}
+
+/** `[exponent]`, `exponent = ( "e" / "E" ) [sign] digits`; none under `refuseExponent`. */
 function optionalExponent(t: string, at: number, g: Switches): number {
-  if (!is(t, at, LOWER_E) && !is(t, at, UPPER_E)) {
+  if (!isExponent(t, at, g)) {
     return at;
   }
   return digits(t, sign(t, at + 1), 10, g);
@@ -189,6 +270,10 @@ export function radixPrefix(t: string, at: number): 0 | 2 | 8 | 16 {
  * `number`. Its four alternatives are told apart by the character after the sign: a point opens
  * a special value or a float with no integer part, a radix prefix a based integer, and a decimal
  * digit an integer or a float.
+ *
+ * The bounds on digits hold its integer and its decimal alone: the integer part's run is read to
+ * `integerDigits`, and a point or an exponent's letter after more than `decimalIntegerDigits` is
+ * refused where it stands; the fraction is read to `fractionDigits`.
  */
 export function number(t: string, at: number, g: Switches): number {
   const s = leadSign(t, at, g);
@@ -201,9 +286,20 @@ export function number(t: string, at: number, g: Switches): number {
       return digits(t, s + 2, radix, g);
     }
   }
-  let i = decimalNatural(t, s, g);
-  if (i >= 0 && is(t, i, POINT)) {
-    i = digits(t, i + 1, 10, g);
+  let i = natural(t, s, g, g.integerDigits);
+  if (i < 0) {
+    return i;
+  }
+  const point = is(t, i, POINT);
+  if (
+    (point || isExponent(t, i, g)) &&
+    g.decimalIntegerDigits < g.integerDigits &&
+    digitCount(t, s, i) > g.decimalIntegerDigits
+  ) {
+    return ~i;
+  }
+  if (point) {
+    i = boundedDigits(t, i + 1, g.fractionDigits, g);
   }
   return i < 0 ? i : optionalExponent(t, i, g);
 }
@@ -227,8 +323,39 @@ function pointLeading(t: string, at: number, g: Switches, signed: boolean): numb
   if (!g.allowLeadingPoint) {
     return ~i;
   }
-  i = digits(t, i, 10, g);
+  i = boundedDigits(t, i, g.fractionDigits, g);
   return i < 0 ? i : optionalExponent(t, i, g);
+}
+
+/**
+ * What a text is, whole, where it is a `special-value` that the grammar with `allowSpecialValues`
+ * on, every other switch as it is, would read: `NAN` of `.nan`, `INFINITY` of an infinity, signed
+ * as the grammar signs it; `undefined` of any other text.
+ */
+export function specialWhole(t: string, g: Switches): 'NAN' | 'INFINITY' | undefined {
+  if (t === '.nan') {
+    return 'NAN';
+  }
+  const s = leadSign(t, 0, g);
+  const rest = s === 0 ? t : t.slice(s);
+  return rest === '.inf' || rest === '.infinity' ? 'INFINITY' : undefined;
+}
+
+/**
+ * What the `number` opening `t` at `at` is, where the grammar with `allowSpecialValues` on, every
+ * other switch as it is, would end it after a `special-value`: `NAN` or `INFINITY`; `undefined`
+ * where it would not.
+ */
+export function specialScanned(t: string, at: number, g: Switches): 'NAN' | 'INFINITY' | undefined {
+  const s = leadSign(t, at, g);
+  if (!is(t, s, POINT)) {
+    return undefined;
+  }
+  const end = pointLeading(t, s, { ...g, allowSpecialValues: true }, s > at);
+  if (end < 0 || isDigit(t.charCodeAt(s + 1), 10)) {
+    return undefined;
+  }
+  return is(t, s + 1, LOWER_N) ? 'NAN' : 'INFINITY';
 }
 
 // -- The forms read only through their own entry points ---------------------------------------
@@ -258,16 +385,16 @@ export function hexFloat(t: string, at: number, g: Switches): number {
   return digits(t, sign(t, i + 1), 10, g);
 }
 
-/** `rational = [lead-sign] decimal-natural "/" denominator`. */
+/** `rational = [lead-sign] natural "/" denominator`. */
 export function rational(t: string, at: number, g: Switches): number {
-  const i = decimalNatural(t, leadSign(t, at, g), g);
+  const i = natural(t, leadSign(t, at, g), g);
   if (i < 0) {
     return i;
   }
   return is(t, i, SLASH) ? denominator(t, i + 1, g) : ~i;
 }
 
-/** `magnitude = decimal-natural [ "." digits ] [ exponent ] / "." digits [ exponent ]`. */
+/** `magnitude = natural [ "." digits ] [ exponent ] / "." digits [ exponent ]`. */
 function magnitude(t: string, at: number, g: Switches): number {
   let i: number;
   if (is(t, at, POINT)) {
@@ -276,7 +403,7 @@ function magnitude(t: string, at: number, g: Switches): number {
     }
     i = digits(t, at + 1, 10, g);
   } else {
-    i = decimalNatural(t, at, g);
+    i = natural(t, at, g);
     if (i >= 0 && is(t, i, POINT)) {
       i = digits(t, i + 1, 10, g);
     }
@@ -284,14 +411,21 @@ function magnitude(t: string, at: number, g: Switches): number {
   return i < 0 ? i : optionalExponent(t, i, g);
 }
 
-/** `complex = [lead-sign] magnitude sign magnitude imag-unit / [lead-sign] magnitude imag-unit`. */
+/**
+ * `complex = [lead-sign] magnitude sign magnitude imag-unit / [lead-sign] magnitude imag-unit /
+ * [lead-sign] magnitude`, the last a real alone. A real alone ends where its magnitude does, so a
+ * text that is one is read whole, and every other is refused where it was before.
+ */
 export function complex(t: string, at: number, g: Switches): number {
   let i = magnitude(t, leadSign(t, at, g), g);
-  if (i >= 0 && (is(t, i, PLUS) || is(t, i, MINUS))) {
-    i = magnitude(t, i + 1, g);
-  }
-  if (i < 0) {
+  if (i < 0 || i === t.length) {
     return i;
+  }
+  if (is(t, i, PLUS) || is(t, i, MINUS)) {
+    i = magnitude(t, i + 1, g);
+    if (i < 0) {
+      return i;
+    }
   }
   return is(t, i, LOWER_I) || is(t, i, LOWER_J) ? i + 1 : ~i;
 }
@@ -337,7 +471,7 @@ export function numberForm(t: string, g: Switches): NumberForm {
       digits: t.slice(s + 2),
     });
   }
-  let i = is(t, s, POINT) ? s : decimalNatural(t, s, g);
+  let i = is(t, s, POINT) ? s : natural(t, s, g);
   if (i === t.length) {
     return Object.freeze({ kind: 'INTEGER', ...signed, digits: t.slice(s) });
   }
@@ -356,7 +490,7 @@ export function numberForm(t: string, g: Switches): NumberForm {
 export function rationalForm(t: string, g: Switches): RationalForm {
   const signed = signAt(t, 0);
   const s = signed.sign === undefined ? 0 : 1;
-  const slash = decimalNatural(t, s, g);
+  const slash = natural(t, s, g);
   return Object.freeze({
     ...signed,
     numerator: t.slice(s, slash),
@@ -370,6 +504,12 @@ export function complexForm(t: string, g: Switches): ComplexForm {
   const s = signed.sign === undefined ? 0 : 1;
   const unit = t.length - 1;
   const i = magnitude(t, s, g);
+  if (i === t.length) {
+    return Object.freeze({
+      ...(signed.sign === undefined ? {} : { realSign: signed.sign }),
+      realMagnitude: t.slice(s),
+    });
+  }
   if (i === unit) {
     return Object.freeze({
       ...(signed.sign === undefined ? {} : { imaginarySign: signed.sign }),

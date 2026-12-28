@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  JSON_NUMBER_GRAMMAR,
-  numberParser,
-  NumberSyntaxError,
-  type NumberSyntaxReason,
-} from '../src/index.js';
+import { JSON_NUMBER_GRAMMAR, NumberSyntaxError, type NumberSyntaxReason } from '../src/index.js';
+import { readsOf } from './support.js';
 import { ALL_ON, fuzz, seeded } from './grammars.js';
 
 /**
@@ -28,7 +24,7 @@ function refused(call: () => unknown): readonly [NumberSyntaxReason, number] {
   return [error.reason, error.index];
 }
 
-const PARSER = numberParser({ grammar: ALL_ON });
+const PARSER = readsOf(ALL_ON);
 
 describe('a refusal of a grammar', () => {
   it('names the first character out of place', () => {
@@ -165,7 +161,7 @@ describe('an argument that is not a string', () => {
     () => '1',
   ];
   const text = (value: unknown): string => value as string;
-  const intParser = numberParser({ grammar: ALL_ON, allowIntegralDecimals: true });
+  const intParser = readsOf(ALL_ON, { allowIntegralDecimals: true });
 
   it('is a TypeError to every parse', () => {
     const parses: readonly ((text: string) => unknown)[] = [

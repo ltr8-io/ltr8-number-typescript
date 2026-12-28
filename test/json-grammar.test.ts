@@ -52,9 +52,13 @@ function disagreements(texts: Iterable<string>): string[] {
     while (index < text.length && viable(text.slice(0, index + 1))) {
       index += 1;
     }
+    // A special value whole is refused for what it is, which the RFC does not read.
+    const special = /^-?\.inf(?:inity)?$/u.test(text) ? 'INFINITY' : text === '.nan' ? 'NAN' : '';
     const expected = matches
       ? 'a number'
-      : `${index === text.length ? 'END' : 'CHARACTER'} at ${String(index)}`;
+      : special === ''
+        ? `${index === text.length ? 'END' : 'CHARACTER'} at ${String(index)}`
+        : `${special} at 0`;
     if (parsed(text) !== expected) {
       wrong.push(`"${text}" is ${parsed(text)}, and the RFC has ${expected}`);
     }

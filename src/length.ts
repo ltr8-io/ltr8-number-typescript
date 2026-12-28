@@ -1,11 +1,16 @@
-import { isLongerThanCodePoints, isShorterThanCodePoints } from '@ltr8/unicode-units';
+import {
+  codePointLength,
+  isLongerThanCodePoints,
+  isShorterThanCodePoints,
+} from '@ltr8/unicode-units';
 
 /**
  * The lengths a grammar admits a text of, as they are settled: each is a count of the text's code
  * points, a lone surrogate counting one, which of every text that is a number is its characters.
+ * `minLength` is 0 where none was given.
  */
 export interface Lengths {
-  readonly minLength?: number;
+  readonly minLength: number;
   readonly maxLength: number;
 }
 
@@ -14,7 +19,7 @@ export interface Lengths {
  * standard's. A signed integer of 64 bits is at most 20 characters, the shortest text of a binary64
  * about 25 and an unsigned integer of 256 bits 78, separators aside.
  */
-const DEFAULT_MAX_LENGTH = 128;
+export const DEFAULT_MAX_LENGTH = 128;
 
 /** The longest text a grammar may be given to read. A longer one is a parser of its own's work. */
 export const LONGEST = 1024;
@@ -40,20 +45,18 @@ function settledLength(
 }
 
 /**
- * The lengths of options, `maxLength` at its default of 128 where it is not given.
+ * The lengths of options already copied: `minLength`, 0 to 1,024, 0 where unset; `maxLength`, 1 to
+ * 1,024, 128 where unset; and the least no more than the greatest, given or by default.
  *
- * @throws TypeError if a length is given and is not a number
- * @throws RangeError if a length is out of its range, or they admit no text between them
+ * @throws TypeError if one is given that is not a number
+ * @throws RangeError if one is out of its range, or `minLength` is above `maxLength`
  */
 export function settledLengths(options: {
   readonly minLength?: unknown;
   readonly maxLength?: unknown;
 }): Lengths {
-  const minLength = settledLength('minLength', options.minLength, 0, LONGEST);
+  const minLength = settledLength('minLength', options.minLength, 0, LONGEST) ?? 0;
   const maxLength = settledLength('maxLength', options.maxLength, 1, LONGEST) ?? DEFAULT_MAX_LENGTH;
-  if (minLength === undefined) {
-    return { maxLength };
-  }
   if (minLength > maxLength) {
     throw new RangeError(
       `minLength, ${String(minLength)}, is above maxLength, ${String(maxLength)}, and no text is of both`,
@@ -62,62 +65,44 @@ export function settledLengths(options: {
   return { minLength, maxLength };
 }
 
-/**
- * The option on a text's length that refuses one, in the order they are judged.
- *
- * A minor version may add a constraint;
- * a caller that matches every constraint keeps a default case.
- */
+/** The option on a text's length. */
 export type LengthConstraint = 'MIN_LENGTH' | 'MAX_LENGTH';
 
-/** A text's refusal for its length: the option broken, and the figure it holds a length to. */
-export interface LengthRefusal {
+/**
+ * A length a text breaks: the option, its bound, and the count of the text's length in code points,
+ * made where it is called, so that a read that refuses quietly counts no more of the text than the
+ * bound; or, of an integer whose value's digits broke `maxLength` where its text did not, no count.
+ */
+export interface LengthFault {
+  readonly fault: 'LENGTH';
   readonly constraint: LengthConstraint;
   readonly bound: number;
+  readonly count: (() => number) | undefined;
 }
 
-/** The first length `text` is not of, with the figure it was held to, or `undefined`. */
+/**
+ * The first length `text` breaks, `minLength` before `maxLength`, or `undefined`. Each is judged
+ * without counting more of the text than the bound, and the count is made only where the refusal
+ * that holds it is made.
+ */
 export function brokenLength(
   text: string,
   { minLength, maxLength }: Lengths,
-): LengthRefusal | undefined {
-  if (minLength !== undefined && isShorterThanCodePoints(text, minLength)) {
-    return { constraint: 'MIN_LENGTH', bound: minLength };
+): LengthFault | undefined {
+  if (minLength > 0 && isShorterThanCodePoints(text, minLength)) {
+    return {
+      fault: 'LENGTH',
+      constraint: 'MIN_LENGTH',
+      bound: minLength,
+      count: () => codePointLength(text),
+    };
   }
   return isLongerThanCodePoints(text, maxLength)
-    ? { constraint: 'MAX_LENGTH', bound: maxLength }
+    ? {
+        fault: 'LENGTH',
+        constraint: 'MAX_LENGTH',
+        bound: maxLength,
+        count: () => codePointLength(text),
+      }
     : undefined;
-}
-
-/**
- * What `MAX_LENGTH` counted: the text's code points, or the digits of the value it writes, written
- * out with no exponent, where the text is within `maxLength` and its value is not.
- */
-export type LengthCounted = 'CODE_POINTS' | 'DIGITS';
-
-/** What `text`, refused for `constraint`, was counted in: the digits where it is within `bound`. */
-export function countedOf(
-  text: string,
-  constraint: string,
-  bound: number | undefined,
-): LengthCounted {
-  return constraint === 'MAX_LENGTH' && bound !== undefined && !isLongerThanCodePoints(text, bound)
-    ? 'DIGITS'
-    : 'CODE_POINTS';
-}
-
-/** What a text refused for a length is, in words. `bound` is the option's value. */
-export function brokenLengthText(
-  constraint: LengthConstraint,
-  bound: number | undefined,
-  counted: LengthCounted,
-): string {
-  const [side, option] =
-    constraint === 'MIN_LENGTH' ? ['shorter', 'minLength'] : ['longer', 'maxLength'];
-  if (bound === undefined) {
-    return `the text is ${side} than ${option}`;
-  }
-  return constraint === 'MAX_LENGTH' && counted === 'DIGITS'
-    ? `the text is a number of more digits than ${option}, ${String(bound)}`
-    : `the text is ${side} than ${option}, ${String(bound)} code points`;
 }

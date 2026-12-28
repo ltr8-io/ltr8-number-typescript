@@ -1,58 +1,62 @@
 /**
- * A number's text, read in full against a grammar of five switches and two lengths, and its
- * value.
+ * A number's text, read in full against a grammar of seven switches, three bounds on digits and two
+ * lengths, and its value; and a value written as text.
  *
  * A grammar takes a text apart into a form: the parts of the number as they are written, digits,
- * separators, radix and sign each as they stand. The value is read from the form, so that equal
- * values read equal: `255` and `0xFF`, `.5` and `0.5`, `1_000` and `1000`.
+ * separators, radix and sign each as they stand. A format reads a text straight to its value, one
+ * format a type: an integer, a decimal, a float of binary64 or binary32, a rational and a complex
+ * number, each made from its own options and each writing its value back as text.
  *
  * What is exact and what is not: an integer is a `bigint`, a decimal is a {@link Decimal}, a
  * rational is a pair of `bigint`s and a complex number a pair of decimals, each exactly. A float is
- * the nearest to the value, which may be an infinity or a zero: a binary64 is what the functions
- * named `...ToNumber` answer and a parser's `parseNumber` and `parseHexFloat`, and a binary32, held
- * in a `number`, its `parseBinary32` and `parseHexFloat32`. `bigintToSafeInteger` and a parser's
- * `parseSafeInteger` answer a `number` that is exact or refuse. A parser's bounds and step judge the
- * exact value a text writes, never the float it rounds to.
+ * the nearest to the value, which may be an infinity or a zero, a binary32 held in a `number`. A
+ * format's bounds and step judge the exact value a text writes, but for a float's bounds, which are
+ * rounded to its width and judge the float.
  *
- * A text of more than 128 code points is refused unless the grammar is given another `maxLength`.
- * A refusal is one of three kinds, told apart: a text that is no number, one an option refuses, and
- * a value past a limit of the read that no option moves.
+ * A text of more than 128 code points is refused unless the options give another `maxLength`. A
+ * refusal is one of three kinds, told apart: a text that is no number, one an option refuses, and a
+ * value past a limit of the read that no option moves. A write refuses where the read of the text it
+ * would write refuses, and a float format of binary32 a `number` that is no binary32.
  *
  * This is the whole surface, an explicit list.
  */
 
-// The grammar: five switches and two lengths, and the grammar of JSON, with every switch off.
+// The grammar, and the grammar of JSON, with every switch off.
 export {
   JSON_NUMBER_GRAMMAR,
   numberGrammar,
   type NumberGrammar,
   type NumberGrammarOptions,
+  type ResolvedNumberGrammarOptions,
 } from './grammar.js';
 
-// A text read straight to its value and judged against bounds and a step.
-export { numberParser, type NumberParser, type NumberParserOptions } from './parser.js';
+
+// The bounds, the step and the size a format is made with, and why options make none.
 export {
   numberOptionViolations,
+  type IntegerSize,
+  type NumberBound,
   type NumberConstraintOptions,
+  type NumberOptionName,
   type NumberOptionRule,
+  type NumberOptionsJudged,
   type NumberOptionViolation,
 } from './constraints.js';
 
-// Why a text, or the value it writes, was refused: thrown, and as data.
+// Why a text, or the value it writes, was refused.
 export {
   isNumberParserError,
   NumberConstraintError,
   NumberLimitError,
   NumberSyntaxError,
+  NumberTextError,
   type NumberConstraint,
-  type NumberConstraintRefusal,
   type NumberLimit,
-  type NumberLimitRefusal,
   type NumberParserError,
-  type NumberRefusal,
   type NumberSyntaxReason,
-  type NumberSyntaxRefusal,
+  type NumberTextReason,
 } from './errors.js';
+export type { LengthConstraint } from './length.js';
 
 // The forms a grammar takes a text apart into.
 export type {
