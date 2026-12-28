@@ -7,29 +7,16 @@ import {
   NumberSyntaxError,
   type NumberLimit,
 } from '../../src/index.js';
+import { CallerRefusal, COUNTS, HELPERS, type Helpers, numberAdapter } from './number.js';
 import {
-  CallerRefusal,
-  COUNTS,
-  DECLARED,
-  FORMATS,
-  formOf,
-  HELPERS,
-  type Helpers,
-  numberAdapter,
-  recorded,
-} from './number.js';
-import {
-  beginTally,
   describeHubSuite,
   describeReaderProofs,
-  entryNames,
   type Hub,
   hubCases,
   type HubCase,
   judgeCase,
   openHub,
   plantedAdapter,
-  tally,
   withMember,
 } from './suite.js';
 
@@ -40,7 +27,7 @@ import {
 
 describeHubSuite(numberAdapter());
 describeHubSuite(numberAdapter({ ...COUNTS, run: COUNTS.run - 1 }), true);
-describeReaderProofs(numberAdapter());
+describeReaderProofs(numberAdapter(), ['octets']);
 
 const SUITE = hubCases('ltr8-number');
 const OPENED = 'directory' in SUITE ? openHub(numberAdapter(), SUITE.directory) : undefined;
@@ -71,9 +58,9 @@ function planted(
 }
 
 /**
- * What the reader finds in `c` where the adapter's helpers are `helpers`, each through the
- * recorder under the name of the one it stands for, so that the tally finds what it requires and
- * only the answer is wrong.
+ * What the reader finds in `c` where the adapter's helpers are `helpers`, each of the name of the
+ * one it stands for, which the recorder notes, so that the tally finds what it requires and only
+ * the answer is wrong.
  */
 function withHelpers(c: HubCase, helpers: Partial<Helpers>): readonly string[] {
   if (HUB === undefined) return [];
@@ -82,9 +69,7 @@ function withHelpers(c: HubCase, helpers: Partial<Helpers>): readonly string[] {
       const fn = helper as (...args: unknown[]) => unknown;
       return [
         name,
-        recorded(
-          Object.defineProperty((...args: unknown[]) => fn(...args), 'name', { value: name }),
-        ),
+        Object.defineProperty((...args: unknown[]) => fn(...args), 'name', { value: name }),
       ];
     }),
   );
@@ -247,9 +232,7 @@ describe.skipIf(HUB === undefined)('the reader of ltr8-number, given a wrong ans
     expect(planted(value, 'write', handed)).not.toEqual([]);
   });
 
-  // The shared engine at the commit copied holds no constraint to no index; the batch named to
-  // come does, and this turns to `it` then. Until then it is held to fail.
-  it.fails('fails a constraint with an index, where a constraint names no place', () => {
+  it('fails a constraint with an index, where a constraint names no place', () => {
     const c = first((o) => o.format === 'number' && ofLength(o));
     const count = c.refused?.count ?? 0;
     const set = c.options?.max_length;
@@ -345,90 +328,6 @@ describe.skipIf(HUB === undefined)('the reader of ltr8-number, given a wrong ans
     for (const c of [form, bound, reason, length]) {
       expect(withHelpers(c, { numberGrammar: inverted }), c.id).not.toEqual([]);
     }
-  });
-});
-
-describe('the recorder of the package functions the adapter calls', () => {
-  it('tells the tally the name of each, and answers as the function', () => {
-    beginTally();
-    const form = formOf({ kind: 'integer', digits: '42' });
-    expect(HELPERS.numberFormToBigInt(form as never)).toBe(42n);
-    expect(HELPERS.numberGrammar({}).isValid('1')).toBe(true);
-    const asked = tally().asked;
-    expect(asked.get('numberFormToBigInt')).toBe(1);
-    expect(asked.get('numberGrammar')).toBe(1);
-    expect([...asked.keys()].sort()).toEqual(['numberFormToBigInt', 'numberGrammar']);
-  });
-
-  it('is what every helper of the adapter is', () => {
-    for (const [name, helper] of Object.entries(HELPERS)) {
-      expect(helper, name).not.toBe(library[name as keyof typeof library]);
-    }
-  });
-});
-
-/**
- * The package's exports that the reader asks by name: each format's factory, the standard formats,
- * the refusals, and the helpers; and those set aside, each with what holds it.
- */
-const ASKED: readonly string[] = [
-  ...new Set(
-    Object.values(FORMATS).flatMap((fa) => [fa.factory, ...(fa.also ?? []).map((a) => a.factory)]),
-  ),
-  ...Object.values(FORMATS).flatMap((fa) => (fa.standard === undefined ? [] : [fa.standard.name])),
-  'JSON_NUMBER_GRAMMAR',
-  'numberOptionViolations',
-  'NumberSyntaxError',
-  'NumberConstraintError',
-  'NumberLimitError',
-  'NumberTextError',
-  ...Object.keys(HELPERS),
-];
-
-const SET_ASIDE: Readonly<Record<string, string>> = {
-  INTEGER_READ_REFUSAL: 'the refusals of a format made with no caller’s, which the reader asks so',
-  INTEGER_WRITE_REFUSAL: 'the refusals of a format made with no caller’s, which the reader asks so',
-  FLOAT_READ_REFUSAL: 'the refusals of a format made with no caller’s, which the reader asks so',
-  FLOAT_WRITE_REFUSAL: 'the refusals of a format made with no caller’s, which the reader asks so',
-  DECIMAL_READ_REFUSAL: 'the refusals of a format made with no caller’s, which the reader asks so',
-  DECIMAL_WRITE_REFUSAL: 'the refusals of a format made with no caller’s, which the reader asks so',
-  RATIONAL_READ_REFUSAL: 'the refusals of a format made with no caller’s, which the reader asks so',
-  RATIONAL_WRITE_REFUSAL:
-    'the refusals of a format made with no caller’s, which the reader asks so',
-  COMPLEX_READ_REFUSAL: 'the refusals of a format made with no caller’s, which the reader asks so',
-  COMPLEX_WRITE_REFUSAL: 'the refusals of a format made with no caller’s, which the reader asks so',
-  numberFormToNumber: 'a binary64 of any form, which no format of the suite is: values.test.ts',
-  bigintToSafeInteger: 'a narrowing of a value read, of no format of the suite: narrowing.test.ts',
-  decimalFromBigInt: 'a narrowing of a value read, of no format of the suite: narrowing.test.ts',
-  decimalFromNumber: 'a narrowing of a value read, of no format of the suite: narrowing.test.ts',
-  decimalToNumber: 'a narrowing of a value read, of no format of the suite: narrowing.test.ts',
-  compareDecimals: 'an order of decimals, which no case states: decimal.test.ts',
-  compareRationals: 'an order of rationals, which no case states: rational.test.ts',
-  decimalText: 'the text of a decimal for a message, which no case states: decimal.test.ts',
-  rationalText: 'the text of a rational for a message, which no case states: rational.test.ts',
-  rational: 'the constructor of a value the reader builds from its fields: rational.test.ts',
-  isNumberParserError: 'a test of the kind of an error, which no case states: kinds.test.ts',
-};
-
-describe("the package's exports", () => {
-  it('are the names the reader asks and those set aside, both ways', () => {
-    const exported = Object.keys(library).sort();
-    const named = [...new Set([...ASKED, ...Object.keys(SET_ASIDE)])].sort();
-    expect(exported).toEqual(named);
-    for (const name of ASKED) expect(Object.keys(SET_ASIDE), name).not.toContain(name);
-  });
-
-  it('are asked by every entry point of each format', () => {
-    for (const [name, fa] of Object.entries(FORMATS)) {
-      expect(entryNames(fa).length, name).toBeGreaterThan(0);
-    }
-  });
-});
-
-describe('the capabilities the port declares it lacks', () => {
-  it('are octets alone, as the hub’s docs/differences.md states them', () => {
-    expect(Object.keys(DECLARED)).toEqual(['octets']);
-    expect(numberAdapter().declared).toBe(DECLARED);
   });
 });
 

@@ -45,6 +45,7 @@ import {
   STANDARD_RATIONAL_FORMAT,
   type Complex,
 } from '../../src/index.js';
+import * as PACKAGE from '../../src/index.js';
 import {
   type Adapter,
   type Counts,
@@ -55,7 +56,10 @@ import {
   type Json,
   jsonDiffers,
   type Listing,
-  noteAsked,
+  type PackageExports,
+  recorded,
+  recordedMember,
+  refusalFigures,
   type Options,
   outcomeOf,
   type PortRefusal,
@@ -200,28 +204,6 @@ function flag(options: Options, option: string): Record<string, boolean> {
   return { [camel(option)]: held };
 }
 
-/**
- * Whether a case's grammar options make no grammar, by the README's rules (The options): the
- * library's `numberOptionViolations` judges the bounds, the step and the size, and no option of
- * the grammar, so the adapter states these from the README.
- */
-function grammarRefused(options: Options = {}): boolean {
-  const number = (option: string): number | undefined => {
-    const held = options[option];
-    return typeof held === 'number' ? held : undefined;
-  };
-  const least = number('min_length') ?? 0;
-  const most = number('max_length') ?? 128;
-  if (least < 0 || most < 1 || most > 1024 || least > most) return true;
-  for (const option of DIGITS) {
-    const held = number(option);
-    if (held !== undefined && (held < 1 || held > 1024)) return true;
-  }
-  const integer = number('max_integer_digits');
-  const decimal = number('max_decimal_integer_digits');
-  return integer !== undefined && decimal !== undefined && decimal > integer;
-}
-
 // ── the caller's refusals ───────────────────────────────────────────────────────────────────
 
 /** A refusal the reader's caller refusals give, holding what the library handed them. */
@@ -311,12 +293,6 @@ const COMPLEX_WRITE: ComplexWriteRefusal = {
   limit: (_text, _format, limit, bound) => caller('limit', limit, { bound }),
 };
 
-/** A figure of an error, where it holds the property: passed on whatever its kind. */
-function figure(thrown: object, key: 'index' | 'count' | 'bound'): Partial<PortRefusal> {
-  const held: unknown = Reflect.get(thrown, key);
-  return typeof held === 'number' || typeof held === 'bigint' ? { [key]: held } : {};
-}
-
 /**
  * The library's refusal or the reader's in what was thrown: a reason and its index, a limit and
  * its figure, a constraint and its count and figure, or a value no text spells. Every `index`,
@@ -324,18 +300,20 @@ function figure(thrown: object, key: 'index' | 'count' | 'bound'): Partial<PortR
  */
 export function refusalOf(thrown: unknown): PortRefusal | undefined {
   if (thrown instanceof CallerRefusal) return thrown.refusal;
-  const of = (kind: RefusalKind, name: string, error: object): PortRefusal => ({
-    kind,
-    name,
-    ...figure(error, 'index'),
-    ...figure(error, 'count'),
-    ...figure(error, 'bound'),
-    caller: false,
-  });
-  if (thrown instanceof NumberSyntaxError) return of('syntax', thrown.reason, thrown);
-  if (thrown instanceof NumberLimitError) return of('limit', thrown.limit, thrown);
-  if (thrown instanceof NumberConstraintError) return of('constraint', thrown.constraint, thrown);
-  if (thrown instanceof NumberTextError) return of('unwritable', thrown.reason, thrown);
+  // Each figure the error holds is passed on, whatever its kind (refusalFigures).
+  const figures = refusalFigures(thrown);
+  if (thrown instanceof NumberSyntaxError) {
+    return { kind: 'syntax', name: thrown.reason, ...figures, caller: false };
+  }
+  if (thrown instanceof NumberLimitError) {
+    return { kind: 'limit', name: thrown.limit, ...figures, caller: false };
+  }
+  if (thrown instanceof NumberConstraintError) {
+    return { kind: 'constraint', name: thrown.constraint, ...figures, caller: false };
+  }
+  if (thrown instanceof NumberTextError) {
+    return { kind: 'unwritable', name: thrown.reason, ...figures, caller: false };
+  }
   return undefined;
 }
 
@@ -343,26 +321,15 @@ function refusesOptions(thrown: unknown): boolean {
   return thrown instanceof RangeError && refusalOf(thrown) === undefined;
 }
 
-// ── the package's helpers, each through the recorder ────────────────────────────────────────
+// ── the package's helpers, each called through the recorder ─────────────────────────────────
 
-/**
- * A function of the package as the adapter calls it: the tally is told its own name, and then it
- * is called, so that a case's shape requires it and the suite's figures count it.
- */
-export function recorded<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
-  return (...args) => {
-    noteAsked(fn.name);
-    return fn(...args);
-  };
-}
-
-/** The helpers the adapter calls, by the names the tally gives them. */
+/** The helpers the adapter calls through {@link recorded}, the package's own. */
 export const HELPERS: Helpers = {
-  numberFormToBigInt: recorded(numberFormToBigInt),
-  numberFormToDecimal: recorded(numberFormToDecimal),
-  rationalFormToRational: recorded(rationalFormToRational),
-  complexFormToComplex: recorded(complexFormToComplex),
-  numberGrammar: recorded(numberGrammar),
+  numberFormToBigInt,
+  numberFormToDecimal,
+  rationalFormToRational,
+  complexFormToComplex,
+  numberGrammar,
 };
 
 /** The helpers of the package the adapter asks beside the formats, so that a test plants them. */
@@ -759,7 +726,7 @@ function formValues(c: HubCase, helpers: Helpers): readonly string[] {
   }
   const form = formOf(accepted);
   if (accepted.kind !== 'float') {
-    const value = outcomeOf(() => String(helpers.numberFormToBigInt(form as never)));
+    const value = outcomeOf(() => String(recorded(helpers.numberFormToBigInt, form as never)));
     const differs = 'value' in value ? jsonDiffers(value.value, accepted.value ?? '') : 'it threw';
     return differs === undefined ? [] : [`numberFormToBigInt is ${differs}`];
   }
@@ -770,7 +737,7 @@ function formValues(c: HubCase, helpers: Helpers): readonly string[] {
     `${unscaled.replace('-', '')}e${String(-BigInt(scale))}`,
     unscaled.startsWith('-'),
   );
-  const got = outcomeOf(() => helpers.numberFormToDecimal(form as never));
+  const got = outcomeOf(() => recorded(helpers.numberFormToDecimal, form as never));
   return heldTo('numberFormToDecimal', got, want, decimalFields);
 }
 
@@ -836,12 +803,25 @@ function integerOptions(options: Options = {}) {
   };
 }
 
-/** The judgement of options without making a format, the grammar's by the README's rules. */
+/** The options `numberOptionViolations` judges. */
+const JUDGED: readonly string[] = [
+  'min',
+  'exclusive_min',
+  'max',
+  'exclusive_max',
+  'multiple_of',
+  'size',
+];
+
+/**
+ * The package's judgement of options without making a format: the bounds and the size, and of a
+ * float its width. The factory alone refuses the grammar's options.
+ */
 function violations(width?: FloatWidth): NonNullable<FormatAdapter['violations']> {
   return {
     name: numberOptionViolations.name,
+    judges: JUDGED,
     refuses: (options) =>
-      grammarRefused(options) ||
       numberOptionViolations({
         ...boundsOf(options),
         ...sizeOf(options),
@@ -975,7 +955,7 @@ function hexFormMore(c: HubCase, helpers: Helpers): readonly string[] {
   const input = c.input;
   if (input === undefined) return [];
   const want = c.refused === undefined || OF_THE_FORM.includes(c.refused.constraint ?? '');
-  const grammar = outcomeOf(() => helpers.numberGrammar(grammarOptions(c.options)));
+  const grammar = outcomeOf(() => recorded(helpers.numberGrammar, grammarOptions(c.options)));
   if ('thrown' in grammar) return ['numberGrammar threw, and the case makes a format'];
   const out: string[] = [];
   const asks: readonly [string, readonly unknown[]][] = [
@@ -990,10 +970,9 @@ function hexFormMore(c: HubCase, helpers: Helpers): readonly string[] {
     ],
   ];
   for (const [form, args] of asks) {
-    noteAsked(`isHexFloat(${form})`);
-    const answer = outcomeOf(
-      () => Reflect.apply(grammar.value.isHexFloat, grammar.value, args) as unknown,
-    );
+    // The member is called by its name in the grammar, which is not its own: `isHexFloat` is
+    // built as an `isValid`.
+    const answer = outcomeOf(() => recordedMember(grammar.value, 'isHexFloat', ...args));
     if (!('value' in answer) || answer.value !== want) {
       out.push(`numberGrammar.isHexFloat(${form}) did not answer ${String(want)}`);
     }
@@ -1002,9 +981,7 @@ function hexFormMore(c: HubCase, helpers: Helpers): readonly string[] {
 }
 
 function hexFormRequired(c: HubCase): readonly string[] {
-  return c.input === undefined
-    ? []
-    : ['numberGrammar', 'isHexFloat(string)', 'isHexFloat(a range of a string)'];
+  return c.input === undefined ? [] : ['numberGrammar', 'isHexFloat'];
 }
 
 function floatFormatOf(width: FloatWidth, hex: boolean): FormatAdapter {
@@ -1122,7 +1099,9 @@ function valuedReads(
 
 function rationalMore(c: HubCase, helpers: Helpers): readonly string[] {
   if (c.refused !== undefined || c.accepted === undefined) return [];
-  const got = outcomeOf(() => helpers.rationalFormToRational(rationalFormOf(c.accepted ?? '')));
+  const got = outcomeOf(() =>
+    recorded(helpers.rationalFormToRational, rationalFormOf(c.accepted ?? '')),
+  );
   return heldTo('rationalFormToRational', got, termsOf(termsOfForm(c.accepted)), termsFields);
 }
 
@@ -1170,7 +1149,9 @@ const RATIONAL_FORMAT: FormatAdapter = {
 
 function complexMore(c: HubCase, helpers: Helpers): readonly string[] {
   if (c.refused !== undefined || c.accepted === undefined) return [];
-  const got = outcomeOf(() => helpers.complexFormToComplex(complexFormOf(c.accepted ?? '')));
+  const got = outcomeOf(() =>
+    recorded(helpers.complexFormToComplex, complexFormOf(c.accepted ?? '')),
+  );
   return heldTo('complexFormToComplex', got, complexOfForm(c.accepted), complexValueFields);
 }
 
@@ -1393,7 +1374,6 @@ export const COUNTS: Counts = {
   run: 29_852,
   skipped: { octets: 779 },
   asked: {
-    'a spelling past the ceiling, its unbound write': 4,
     complexFormToComplex: 492,
     complexFormat: 20,
     decimalFormat: 142,
@@ -1403,8 +1383,7 @@ export const COUNTS: Counts = {
     integerFormat: 344,
     'isComplex(a range of a string)': 2_021,
     'isComplex(string)': 2_021,
-    'isHexFloat(a range of a string)': 2_568,
-    'isHexFloat(string)': 2_568,
+    isHexFloat: 5_136,
     'isRational(a range of a string)': 1_456,
     'isRational(string)': 1_456,
     'isValid(a range of a string)': 27_068,
@@ -1420,7 +1399,7 @@ export const COUNTS: Counts = {
     numberFormToBigInt: 1_068,
     numberFormToDecimal: 1_226,
     numberGrammar: 2_628,
-    numberOptionViolations: 10_118,
+    numberOptionViolations: 10_004,
     'parse(a range of a string)': 10_095,
     'parse(string)': 10_095,
     'parseComplex(a range of a string)': 2_021,
@@ -1472,6 +1451,7 @@ export const COUNTS: Counts = {
     writeSafeInteger: 2_146,
     'writeSafeInteger again': 794,
     writeString: 16_973,
+    'written past the ceiling': 5,
   },
 };
 
@@ -1501,6 +1481,52 @@ function formatsWith(helpers: Helpers): Readonly<Record<string, FormatAdapter>> 
   };
 }
 
+const REFUSAL_CLASS = "a class of the library's refusals, which the adapter's refusal reads";
+const LIBRARY_REFUSAL =
+  "the library's own refusal, for which the reader puts its caller refusals in its place; " +
+  'test/format.test.ts asks it';
+const NARROWING =
+  'a narrowing of a value read to another type, of which the case format states nothing; ' +
+  'test/narrowing.test.ts asks it';
+
+/** The package's exports the reader does not ask, each with why. */
+export const EXPORTS: PackageExports = {
+  index: PACKAGE,
+  setAside: {
+    ...Object.fromEntries(
+      ['NumberConstraintError', 'NumberLimitError', 'NumberSyntaxError', 'NumberTextError'].map(
+        (name) => [name, REFUSAL_CLASS],
+      ),
+    ),
+    ...Object.fromEntries(
+      ['INTEGER', 'FLOAT', 'DECIMAL', 'RATIONAL', 'COMPLEX'].flatMap((format) => [
+        [`${format}_READ_REFUSAL`, LIBRARY_REFUSAL],
+        [`${format}_WRITE_REFUSAL`, LIBRARY_REFUSAL],
+      ]),
+    ),
+    bigintToSafeInteger: NARROWING,
+    decimalFromBigInt: NARROWING,
+    decimalFromNumber: NARROWING,
+    decimalToNumber: NARROWING,
+    numberFormToNumber:
+      'the binary64 nearest a form of any kind, which no format of the suite reads to; ' +
+      'test/values.test.ts asks it',
+    compareDecimals:
+      'an order of decimals, of which the case format states nothing; test/decimal.test.ts asks it',
+    compareRationals:
+      'an order of rationals, of which the case format states nothing; test/rational.test.ts ' +
+      'asks it',
+    decimalText:
+      "a decimal's text for a message, which no case states; test/decimal.test.ts asks it",
+    rationalText:
+      "a rational's text for a message, which no case states; test/rational.test.ts asks it",
+    rational:
+      'the constructor of a rational, which the adapter makes a value of a case with; ' +
+      'test/rational.test.ts asks it',
+    isNumberParserError: "a guard of the library's refusals; test/kinds.test.ts asks it",
+  },
+};
+
 /** The adapter of ltr8-number. */
 export function numberAdapter(counts: Counts = COUNTS, helpers: Helpers = HELPERS): Adapter {
   return {
@@ -1511,5 +1537,6 @@ export function numberAdapter(counts: Counts = COUNTS, helpers: Helpers = HELPER
     differences: DIFFERENCES,
     counts,
     limitBounds,
+    exports: EXPORTS,
   };
 }

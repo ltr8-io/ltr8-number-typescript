@@ -30,6 +30,15 @@
  *   and how many times each entry point is asked over the suite.
  * - `limitBounds`: the figure a limit refusal of the port carries for each limit, as the README's
  *   list of limits states it in words.
+ * - `exports`: the package's index, and the names of it the reader does not ask, set aside each
+ *   with its reason. Every other export is asked: a format's factory, its standard format, its
+ *   judge of options, or a function of the package that the adapter calls through
+ *   {@link recorded}, as its helpers that make or compare a case's value and its conversions do.
+ *
+ * An adapter maps a refusal's `index` and `count` from the thrown error wherever the property is
+ * present, for a constraint as for syntax ({@link refusalFigures}), so that the reader judges the
+ * library's refusal and not what the adapter passed on of it. The port's test states the
+ * capabilities it declares, and {@link describeReaderProofs} holds `declared` to that list whole.
  *
  * Everything else the README states, the reader reads from it: the version, the limits, the
  * defaults and ceilings of `max_length`, the writer's reasons and options, the bounds of a run of
@@ -38,8 +47,10 @@
  * inside {@link openHub}, which every test of a suite goes through.
  *
  * The name the reader records for each question is the name of the member it calls, read from
- * the format by that name ({@link callMember}). A JavaScript string holds a lone surrogate, so a
- * text written as an array of code points is read to the string of those code points and asked.
+ * the format by that name ({@link callMember}), or the own `name` of the function of the package
+ * an adapter calls ({@link recorded}); no other name can be noted. A JavaScript string holds a
+ * lone surrogate, so a text written as an array of code points is read to the string of those
+ * code points and asked.
  */
 
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -194,8 +205,12 @@ export interface ReadEntry {
   readonly extra?: readonly unknown[];
   /** Whether the read takes a range `from`, `to` after the text and {@link extra}. */
   readonly ranged?: boolean;
-  /** The read's answer as a case states it; the value read as a case's value by default. */
-  readonly answer?: (answer: unknown) => Json;
+  /**
+   * The read's answer as a case states it; the value read as a case's value by default. An answer
+   * that holds an index into what the read was given maps it by `index`, the mapping a refusal's
+   * index takes, which counts from the case's text's start and throws for an index at no place.
+   */
+  readonly answer?: (answer: unknown, index: (at: number) => number) => Json;
   /** What a case's `accepted` asks of {@link answer}, of the text read; `accepted` by default. */
   readonly expected?: (accepted: Json, text: string) => Json;
   /** Of a `refusal` read, the refusal its answer states. */
@@ -268,14 +283,27 @@ export interface FormatAdapter {
    */
   readonly callerRefusals?: boolean;
   /**
+   * Further objects of the port that answer the same format, such as a grammar's functions
+   * beside a format's: each is judged, tallied and proved on every case of the format as an
+   * adapter of its own, with its own caller refusals, members and value, and the case passes
+   * where each passes. The reader asks a case through every one of them the port has.
+   */
+  readonly also?: readonly FormatAdapter[];
+  /**
    * The format of no option the library holds, asked beside the one made where a case sets none.
    */
   readonly standard?: { readonly name: string; readonly format: object };
   /** Whether what making threw is the port's refusal of the options. */
   readonly refusesOptions: (thrown: unknown) => boolean;
-  /** The judgement of options without making a format: whether they make none. */
+  /**
+   * The judgement of options without making a format: whether they make none. It is the
+   * package's own, with no rule of the adapter's added; {@link violationsAsked} says of which
+   * cases it is asked.
+   */
   readonly violations?: {
     readonly name: string;
+    /** The options it judges, where the factory alone judges the others; all where unset. */
+    readonly judges?: readonly string[];
     readonly refuses: (options: Options | undefined) => boolean;
   };
   readonly reads: readonly ReadEntry[];
@@ -305,6 +333,11 @@ export interface FormatAdapter {
    * take them by default.
    */
   readonly readsOctets?: boolean;
+  /**
+   * Whether its reads take a string; `true` where unset. A format that reads octets alone is
+   * asked of an `input` as its UTF-8 octets alone, and no input of it may hold a lone surrogate.
+   */
+  readonly readsStrings?: boolean;
   readonly sink?: SinkAdapter;
   /** The length of the run of digits that `option` bounds in `text`, where the format has one. */
   readonly digitRun?: (option: string, text: string) => number | undefined;
@@ -315,8 +348,14 @@ export interface FormatAdapter {
   readonly optionDefault?: (option: string) => number | undefined;
   /** What else a case asks of the library beside its format, each difference a string. */
   readonly more?: (c: HubCase) => readonly string[];
-  /** What {@link more} asks of a case, by the names it tells {@link noteAsked}. */
-  readonly moreRequired?: (c: HubCase) => readonly string[];
+  /**
+   * The functions of the package the adapter calls through {@link recorded} for a case, by their
+   * names, of every case's shape, one refused for its options among them: those {@link more}
+   * asks, those its helpers that make or compare a value ask, and those making the format asks.
+   * `again` is the value a text refused for a constraint on the value was read again to, as a
+   * case states one, where there is one.
+   */
+  readonly moreRequired?: (c: HubCase, again?: Json) => readonly string[];
 }
 
 /** A library as the reader asks it: see this file's header. */
@@ -332,6 +371,13 @@ export interface Adapter {
     limit: string,
     negative: boolean,
   ) => readonly (number | bigint)[];
+  readonly exports: PackageExports;
+}
+
+/** The package's index, and what of it the reader sets aside, by name, each with its reason. */
+export interface PackageExports {
+  readonly index: object;
+  readonly setAside: Readonly<Record<string, string>>;
 }
 
 /**
@@ -544,15 +590,19 @@ function sectionOf(lines: readonly string[], heading: string): readonly string[]
   return end < 0 ? after : after.slice(0, end);
 }
 
-/** `single_section`: {@link sectionOf}, with a fault where the heading is given more than once. */
-function singleSection(
-  lines: readonly string[],
-  heading: string,
-  faults: string[],
-): readonly string[] | undefined {
-  const times = lines.filter((line) => line === `## ${heading}`).length;
-  if (times > 1) faults.push(`its heading ${heading} is given ${String(times)} times`);
-  return sectionOf(lines, heading);
+/**
+ * Each heading of a section given more than once, in the contract or outside it: a section's
+ * second copy is what the contract does not describe, which a reader fails on, so the reader is
+ * stricter here than the shared `ltr8cases.py`, which holds some sections alone to once.
+ */
+function headingsOnce(lines: readonly string[], faults: string[]): void {
+  const seen = new Map<string, number>();
+  for (const line of lines) {
+    if (line.startsWith('## ')) seen.set(line.slice(3), (seen.get(line.slice(3)) ?? 0) + 1);
+  }
+  for (const [heading, times] of seen) {
+    if (times > 1) faults.push(`its heading ${heading} is given ${String(times)} times`);
+  }
 }
 
 /** A table's row, its cells as `ltr8cases.py`'s `table_rows` gives them, each trimmed. */
@@ -638,14 +688,16 @@ function ofTable(
   how: {
     readonly none?: string;
     readonly optional?: boolean;
-    readonly single?: boolean;
     readonly noEmpty?: boolean;
+    /** Whether each name is given once in the table, as `once_each` holds it. */
+    readonly single?: boolean;
     readonly cells?: number;
     readonly row?: (cells: Cells, name: string, formats: readonly string[]) => void;
   },
 ): readonly OfRow[] {
-  const section =
-    how.single === true ? singleSection(lines, heading, faults) : sectionOf(lines, heading);
+  // `single_section` of the Python: a heading given twice is faulted of every section, by
+  // headingsOnce, so each section is read as `section_of` reads it.
+  const section = sectionOf(lines, heading);
   if (section === undefined) {
     if (how.optional !== true) faults.push(`has no section ${heading}`);
     return [];
@@ -764,6 +816,7 @@ export function readmeOf(text: string, version: number): Readme | readonly Fault
     faults.push('holds a carriage return, where a line ends with a line feed alone');
   }
   const lines = linesOf(text);
+  headingsOnce(lines, faults);
   const { limits, lengthDefaults } = limitsOf(lines, faults);
   const digitBounds: DigitBound[] = [];
   ofTable(lines, DIGIT_BOUNDS_HEADING, 'Option', faults, {
@@ -959,6 +1012,31 @@ export function lengthBound(
   if (row === undefined) return undefined;
   const sets = (o: string) => options?.[o] !== undefined && options[o] !== false;
   return row.with.every(sets) ? row.default : undefined;
+}
+
+/**
+ * The ceiling of `max_length` of `format` under `options`, by the format's one row of the README,
+ * where the case sets each option the row names; or none. A format made to spell a text, with no
+ * constraint of the case's, holds `max_length` at it, and not at its default.
+ */
+export function lengthCeiling(
+  readme: Readme,
+  format: string,
+  options: Options | undefined,
+): number | undefined {
+  const row = readme.lengthDefaults.find((r) => r.formats.includes(format));
+  if (row === undefined) return undefined;
+  const sets = (o: string) => options?.[o] !== undefined && options[o] !== false;
+  return row.with.every(sets) ? row.ceiling : undefined;
+}
+
+/** `options` with `max_length` at the format's ceiling, where it has one and holds the length. */
+function atCeiling(hub: Hub, c: HubCase, options: Options): Options {
+  const format = hub.formats[c.format];
+  const ceiling = lengthCeiling(hub.readme, c.format, options);
+  return ceiling === undefined || format?.constraints.includes('max_length') !== true
+    ? options
+    : { ...options, max_length: ceiling };
 }
 
 /** Whether a count breaks `length`'s bound. */
@@ -1650,7 +1728,14 @@ export function capabilityFaults(
   for (const name of [...new Set([...listed.keys(), ...marked.keys()])].sort()) {
     const stated = listed.get(name);
     const counted = marked.get(name) ?? 0;
-    if (stated === undefined ? counted !== 0 : stated !== counted) {
+    // A capability of an answer has its row, of 0 where no case marks it; any other row is of a
+    // capability a case marks, as `ltr8cases.py`'s check_capabilities holds.
+    if (stated !== undefined && counted === 0 && !ANSWERS.includes(name)) {
+      faults.push({
+        file: 'README.md',
+        fault: `its capabilities have a row of ${name}, which no case marks`,
+      });
+    } else if (stated === undefined ? counted !== 0 : stated !== counted) {
       const says =
         stated === undefined
           ? `have no row of ${name}`
@@ -1961,18 +2046,29 @@ export function walk(
  * value read from a text refused for a constraint on the value, and each entry point the reader
  * asked of the library, by the name {@link noteAsked} was told.
  */
-const TALLY: {
+/** A tally, as {@link TALLY} holds one. */
+interface Tally {
   counts: number;
   again: number;
   asked: Map<string, number>;
+  recorded: Set<string>;
   readAgain: { readonly fields: Json; readonly held: unknown } | undefined;
-} = { counts: 0, again: 0, asked: new Map(), readAgain: undefined };
+}
+
+const TALLY: Tally = {
+  counts: 0,
+  again: 0,
+  asked: new Map(),
+  recorded: new Set(),
+  readAgain: undefined,
+};
 
 /** Begins a case's tally. */
 export function beginTally(): void {
   TALLY.counts = 0;
   TALLY.again = 0;
   TALLY.asked = new Map();
+  TALLY.recorded = new Set();
   TALLY.readAgain = undefined;
 }
 
@@ -2007,8 +2103,69 @@ export function askedAgain(): void {
  * the form of the text it was given, `read(a range of UTF-8)`, but not the format it was asked
  * of, so that each format a case is asked of counts once more.
  */
-export function noteAsked(entry: string): void {
+function noteAsked(entry: string): void {
   TALLY.asked.set(entry, (TALLY.asked.get(entry) ?? 0) + 1);
+}
+
+/** Whether {@link recorded} notes its calls: not while the reader works out a case's shape. */
+const NOTING = { on: true };
+
+function copyTally(): Tally {
+  return { ...TALLY, asked: new Map(TALLY.asked), recorded: new Set(TALLY.recorded) };
+}
+
+function addTally(into: Tally, from: Tally): void {
+  into.counts += from.counts;
+  into.again += from.again;
+  for (const [entry, times] of from.asked)
+    into.asked.set(entry, (into.asked.get(entry) ?? 0) + times);
+  for (const name of from.recorded) into.recorded.add(name);
+  into.readAgain ??= from.readAgain;
+}
+
+function restoreTally(from: Tally): void {
+  Object.assign(TALLY, from);
+}
+
+/** The package's functions the adapter called through {@link recorded}, since the tally began. */
+export function recordedNames(): ReadonlySet<string> {
+  return TALLY.recorded;
+}
+
+/**
+ * Calls `fn`, a function of the package, with `args`, and notes its own `name` to the tally: the
+ * one way an adapter tells the reader it asked the library something beside a format's members.
+ * The name is the function's, so the call and its record cannot part. A function of no name is
+ * not recorded, and throws.
+ */
+export function recorded<A extends readonly unknown[], R>(fn: (...args: A) => R, ...args: A): R {
+  if (fn.name === '') throw new TypeError('a function of no name is called through recorded');
+  if (NOTING.on) {
+    noteAsked(fn.name);
+    TALLY.recorded.add(fn.name);
+  }
+  return fn(...args);
+}
+
+/**
+ * The figures of a refusal the library threw, each where the error holds it as a property: its
+ * index and its count, a whole number, and its bound, a number or a bigint. An adapter spreads
+ * these into the {@link PortRefusal} it makes, for every kind of refusal.
+ */
+export function refusalFigures(thrown: unknown): {
+  readonly index?: number;
+  readonly count?: number;
+  readonly bound?: number | bigint;
+} {
+  if (typeof thrown !== 'object' || thrown === null) return {};
+  const index: unknown = Reflect.get(thrown, 'index');
+  const count: unknown = Reflect.get(thrown, 'count');
+  const bound: unknown = Reflect.get(thrown, 'bound');
+  return {
+    ...(typeof index === 'number' ? { index } : {}),
+    ...(typeof count === 'number' ? { count } : {}),
+    ...(typeof bound === 'number' || typeof bound === 'bigint' ? { bound } : {}),
+  };
 }
 
 /** Whether a port's count is other than a case's, the comparison counted. */
@@ -2089,9 +2246,9 @@ interface Given {
 }
 
 /** The forms of a case's text, as the tally names them. */
-export function textForms(c: HubCase, readsOctets = true): readonly string[] {
+export function textForms(c: HubCase, readsOctets = true, readsStrings = true): readonly string[] {
   if (c.input !== undefined) {
-    const string = ['string', 'a range of a string'];
+    const string = readsStrings ? ['string', 'a range of a string'] : [];
     return hasLoneSurrogate(c.input) || !readsOctets
       ? string
       : [...string, 'UTF-8', 'a view of UTF-8', 'a range of UTF-8'];
@@ -2121,7 +2278,7 @@ function givens(c: HubCase, fa: FormatAdapter): readonly Given[] {
   if (input !== undefined) {
     const ofString = (offset: number) => (at: number) =>
       codePointIndex(input, within(at, offset, input.length));
-    out.push(
+    const strings: Given[] = [
       { kind: 'string', text: input, index: ofString(0), asGiven: input },
       {
         kind: 'a range of a string',
@@ -2131,7 +2288,8 @@ function givens(c: HubCase, fa: FormatAdapter): readonly Given[] {
         index: ofString(around.before.length),
         asGiven: input,
       },
-    );
+    ];
+    if (fa.readsStrings !== false) out.push(...strings);
     // A lone surrogate has no UTF-8, so such a text is asked as a string alone.
     if (!hasLoneSurrogate(input) && fa.readsOctets !== false) {
       const octets = encoder.encode(input);
@@ -2261,6 +2419,8 @@ export function readExpected(hub: Hub, c: HubCase, refused: Refusal): Expected {
   return {
     kind: limit ? 'limit' : 'constraint',
     name,
+    // A constraint names no index, and a limit's constraint is stated as any other (A limit).
+    index: null,
     count: declaredCount ? 'free' : countRule(refused),
     ...(limit ? { bounds: limitFigures(hub, c, name) } : constraintBounds(hub, c, name)),
   };
@@ -2465,12 +2625,13 @@ function judgeRead(
   const whether = hub.formats[c.format]?.answersWhether === true;
   const refused = whether ? undefined : c.refused;
   const expected = refused === undefined ? undefined : readExpected(hub, c, refused);
-  const answerOf = entry.answer ?? fa.valueFields ?? ((a: unknown) => a as Json);
+  const valueOf = fa.valueFields ?? ((a: unknown) => a as Json);
+  const answerOf = entry.answer ?? ((a: unknown) => valueOf(a));
   const accepted = (value: unknown): void => {
     if (c.accepted === undefined) return;
     const want =
       entry.expected === undefined ? c.accepted : entry.expected(c.accepted, given.asGiven);
-    const got = outcomeOf(() => answerOf(value));
+    const got = outcomeOf(() => answerOf(value, given.index));
     if ('thrown' in got) {
       out.push(`${name} answered what is no answer of the case: ${describeThrown(got.thrown)}`);
       return;
@@ -2667,6 +2828,7 @@ function judgeAnswered(
     out.push(`${name} answered ${answerText(answer)}, expected ${expectedText(expected)}`);
     return;
   }
+  if (!Object.isFrozen(answer)) out.push(`${name} answered data that is not frozen`);
   if (verdictAlone) return;
   const port = entry.refusal?.(answer);
   const differs = port === undefined ? 'no refusal' : kindOrNameDiffers(port, expected);
@@ -2841,6 +3003,11 @@ export interface Spelling {
   readonly bound: string;
   /** Whether the case sets it, so that the format of its options but that one writes `written`. */
   readonly set: boolean;
+  /**
+   * Whether `written` is longer than the ceiling of `max_length`, so that no format writes it:
+   * the refused write is asked alone, with its count, and no text is read back.
+   */
+  readonly pastCeiling?: boolean;
   /** The refusal of the write under the case's options, or none where it writes `written`. */
   readonly expected?: Expected;
 }
@@ -2860,9 +3027,12 @@ export function spellingOutOfBounds(hub: Hub, c: HubCase): Spelling | undefined 
   for (const length of textLengths(format)) {
     const bound = lengthBound(hub.readme, c.format, c.options, length);
     if (bound !== undefined && breaks(length, bound, count)) {
+      const ceiling =
+        length === 'max_length' ? lengthCeiling(hub.readme, c.format, c.options) : undefined;
       return {
         bound: length,
         set: c.options?.[length] !== undefined,
+        ...(ceiling !== undefined && count > ceiling ? { pastCeiling: true } : {}),
         expected: writeExpected(hub, c, { constraint: length }, { is: count }),
       };
     }
@@ -2930,12 +3100,23 @@ function judgeWritten(hub: Hub, fa: FormatAdapter, c: HubCase, out: string[]): v
     return;
   }
   judgeWrites(hub, fa, writers, fields, held, spelling.expected ?? { text: written }, out);
+  if (spelling.pastCeiling === true) {
+    // No format writes a text longer than the ceiling: the refused write is all there is to ask.
+    if (hub.plant?.drop !== WRITTEN_PAST_CEILING) noteAsked(WRITTEN_PAST_CEILING);
+    return;
+  }
   if (!spelling.set) return;
-  const options = without(c.options, [spelling.bound]);
+  // The formats of the case's options but the bound, with `max_length` at its ceiling where the
+  // bound is that length: its default is itself a bound.
+  const less = without(c.options, [spelling.bound]);
+  const options = spelling.bound === 'max_length' ? atCeiling(hub, c, less) : less;
   const others = askedFormats(hub, fa, options, out, false);
   judgeWrites(hub, fa, others, fields, held, { text: written }, out);
   readBack(hub, fa, options, written, fields, out);
 }
+
+/** The name a case is tallied by whose `written` is longer than any text the format writes. */
+export const WRITTEN_PAST_CEILING = 'written past the ceiling';
 
 /** The text written, read back by the format that wrote it, as the value it was written from. */
 function readBack(
@@ -3007,8 +3188,9 @@ function writtenAgain(
 ): Expected {
   const format = hub.formats[c.format];
   const constraint = refused.constraint ?? '';
-  // The text the write would write, by a format of the case's options but its constraints.
-  const bare = without(c.options, format?.constraints ?? []);
+  // The text the write would write, by a format of the case's options but its constraints, with
+  // `max_length` at its ceiling: its default is itself a bound.
+  const bare = atCeiling(hub, c, without(c.options, format?.constraints ?? []));
   const plain = outcomeOf(() =>
     fa.make(fa.readAgain === undefined ? bare : fa.readAgain(bare), false),
   );
@@ -3023,6 +3205,19 @@ function writtenAgain(
     spelt !== undefined && 'value' in spelt && typeof spelt.value === 'string'
       ? codePointLength(spelt.value)
       : undefined;
+  // Refused for its length at the ceiling, the text is longer than any the format writes: the
+  // refusal due is `max_length`, with the count the case states where it states one, and else its
+  // bound alone. The library's own count is not taken for the count expected.
+  const past = spelt !== undefined && 'thrown' in spelt ? fa.refusal(spelt.thrown) : undefined;
+  if (past?.kind === 'constraint' && namesConstraint(past.name, 'max_length')) {
+    const stated = refused.constraint === 'max_length' ? refused.count : undefined;
+    return writeExpected(
+      hub,
+      c,
+      { constraint: 'max_length' },
+      stated === undefined ? 'free' : { is: stated },
+    );
+  }
   const broken =
     count === undefined || format === undefined
       ? undefined
@@ -3070,14 +3265,38 @@ function judgeJudgement(
   }
 }
 
+/**
+ * Whether the judgement of options is asked of a case of refused options, and what it is to
+ * answer there. Where it judges every option the case gives, it refuses them. Where it judges
+ * none of them, the options it judges are at their defaults, so it refuses nothing: an adapter
+ * that adds a rule of its own to the package's judgement is found there. Where it judges some of
+ * them and not others, it is not asked, since the case does not say which option is refused.
+ */
+function violationsAsked(
+  violations: NonNullable<FormatAdapter['violations']>,
+  options: Options | undefined,
+): boolean | undefined {
+  const judges = violations.judges;
+  if (judges === undefined) return true;
+  const given = Object.keys(options ?? {});
+  if (given.every((name) => judges.includes(name))) return true;
+  if (given.every((name) => !judges.includes(name))) return false;
+  return undefined;
+}
+
 /** A case of options refused: each way of making a format of them refuses them. */
 function judgeOptionsRefused(hub: Hub, fa: FormatAdapter, c: HubCase, out: string[]): void {
   const violations = fa.violations;
-  if (violations !== undefined && hub.plant?.drop !== violations.name) {
+  const refuses = violations === undefined ? undefined : violationsAsked(violations, c.options);
+  if (violations !== undefined && refuses !== undefined && hub.plant?.drop !== violations.name) {
     noteAsked(violations.name);
     const judged = outcomeOf(() => violations.refuses(c.options));
-    if (!('value' in judged) || !judged.value) {
-      out.push(`${violations.name} ${outcomeText(judged)}, expected a refusal of the options`);
+    if (!('value' in judged) || judged.value !== refuses) {
+      out.push(
+        refuses
+          ? `${violations.name} ${outcomeText(judged)}, expected a refusal of the options`
+          : `${violations.name} ${outcomeText(judged)}, and it judges none of the options given`,
+      );
     }
   }
   if (hub.plant?.drop === fa.factory) return;
@@ -3114,6 +3333,9 @@ function judgeOne(hub: Hub, c: HubCase): string[] {
     const writers = askedFormats(hub, fa, c.options, out);
     judgeWrites(hub, fa, writers, fields, held.value, expected, out);
     return out;
+  }
+  if (fa.readsStrings === false && c.input !== undefined && hasLoneSurrogate(c.input)) {
+    out.push(`${fa.factory} reads octets alone, and the case's input holds a lone surrogate`);
   }
   const violations = fa.violations;
   if (violations !== undefined && hub.plant?.drop !== violations.name) {
@@ -3152,19 +3374,43 @@ function judgeOne(hub: Hub, c: HubCase): string[] {
  * read again of a text refused for a constraint on the value; a value's writes, of each host type
  * that holds it; and of options refused, their judgement and the factory.
  */
-export function requiredOf(hub: Hub, c: HubCase): readonly string[] {
+export function requiredOf(hub: Hub, c: HubCase, again?: Json): readonly string[] {
   const fa = hub.adapter.formats[c.format];
+  if (fa === undefined || hub.formats[c.format] === undefined) return [];
+  return unnoted(() => [...shapeOf(hub, c, fa), ...(fa.moreRequired?.(c, again) ?? [])]);
+}
+
+/**
+ * What `work` answers, with nothing the adapter's helpers ask through {@link recorded} noted:
+ * what they ask while the reader works out a case's shape is no question of the case.
+ */
+function unnoted<T>(work: () => T): T {
+  const noted = NOTING.on;
+  NOTING.on = false;
+  try {
+    return work();
+  } finally {
+    NOTING.on = noted;
+  }
+}
+
+/** The entry points the shape of `c` asks, beside {@link FormatAdapter.moreRequired}. */
+function shapeOf(hub: Hub, c: HubCase, fa: FormatAdapter): readonly string[] {
   const format = hub.formats[c.format];
-  if (fa === undefined || format === undefined) return [];
+  if (format === undefined) return [];
   const violations = fa.violations === undefined ? [] : [fa.violations.name];
-  if (c.refused?.options === true) return [...violations, fa.factory];
+  if (c.refused?.options === true) {
+    const asked =
+      fa.violations !== undefined && violationsAsked(fa.violations, c.options) !== undefined;
+    return [...(asked ? violations : []), fa.factory];
+  }
   const writes = (fields: Json): readonly string[] => {
     const held = outcomeOf(() => (fa.value === undefined ? fields : fa.value(fields)));
     return 'value' in held ? writesOf(fa, fields, held.value) : [];
   };
   if (c.value !== undefined) return writes(c.value);
   const out = [...violations];
-  for (const form of textForms(c, fa.readsOctets)) {
+  for (const form of textForms(c, fa.readsOctets, fa.readsStrings)) {
     for (const entry of fa.reads) {
       if (asksRead(entry, form)) out.push(`${entry.name}(${form})`);
     }
@@ -3179,13 +3425,13 @@ export function requiredOf(hub: Hub, c: HubCase): readonly string[] {
   if (c.refused === undefined && c.accepted !== undefined && written !== undefined) {
     out.push(...writes(fa.acceptedValue === undefined ? c.accepted : fa.acceptedValue(c.accepted)));
     const spelling = c.written === undefined ? undefined : spellingOutOfBounds(hub, c);
-    if (spelling === undefined || spelling.set) out.push('read back');
+    if (spelling?.pastCeiling === true) out.push(WRITTEN_PAST_CEILING);
+    else if (spelling === undefined || spelling.set) out.push('read back');
   }
   if (format.writesByText === true && c.input !== undefined && c.refused !== undefined) {
     out.push(...writes(c.input));
   }
   if (c.refused !== undefined && onValue(format, c.refused)) out.push('read again');
-  out.push(...(fa.moreRequired?.(c) ?? []));
   return out;
 }
 
@@ -3202,6 +3448,28 @@ function writesOf(fa: FormatAdapter, fields: Json, held: unknown): readonly stri
  * again, nor found unread again, and an entry point the case's shape asks that was never asked.
  */
 export function judgeCase(hub: Hub, c: HubCase): string[] {
+  const fa = hub.adapter.formats[c.format];
+  const out = judgeCaseBy(hub, c);
+  const also = fa?.also ?? [];
+  if (also.length === 0) return out;
+  // Each further object of the format is judged on the case as an adapter of its own, and the
+  // case passes where each passes; the tally is of all of them.
+  const counted = copyTally();
+  for (const other of also) {
+    out.push(...judgeCaseBy(byFormat(hub, c.format, other), c));
+    addTally(counted, copyTally());
+  }
+  restoreTally(counted);
+  return out;
+}
+
+/** The hub with `fa` in the place of the adapter of `format`. */
+function byFormat(hub: Hub, format: string, fa: FormatAdapter): Hub {
+  return { ...hub, adapter: { ...hub.adapter, formats: { ...hub.adapter.formats, [format]: fa } } };
+}
+
+/** One case judged by the one object of its format the adapter names, with the judge's faults. */
+function judgeCaseBy(hub: Hub, c: HubCase): string[] {
   beginTally();
   const out = [...judgeOne(hub, c)];
   const counted = tally();
@@ -3221,7 +3489,10 @@ export function judgeCase(hub: Hub, c: HubCase): string[] {
     const constraint = refused.constraint ?? '';
     out.push(`fault of the judge: it wrote nothing again of a text refused for ${constraint}`);
   }
-  const required = [...requiredOf(hub, c), ...requiredAgain(hub, c, counted.readAgain)];
+  const required = [
+    ...requiredOf(hub, c, counted.readAgain?.fields),
+    ...unnoted(() => requiredAgain(hub, c, counted.readAgain)),
+  ];
   out.push(...unaskedFaults(required, counted.asked));
   out.push(...unrequiredFaults(required, counted.asked));
   return out;
@@ -3292,6 +3563,7 @@ export interface Run {
   readonly skipped: Map<string, number>;
   readonly marked: Map<string, number>;
   readonly asked: Map<string, number>;
+  readonly recorded: Set<string>;
 }
 
 /** A run of no case yet. */
@@ -3305,6 +3577,7 @@ export function newRun(): Run {
     skipped: new Map(),
     marked: new Map(),
     asked: new Map(),
+    recorded: new Set(),
   };
 }
 
@@ -3360,6 +3633,7 @@ export function judgeFile(
     for (const [entry, times] of tally().asked) {
       run.asked.set(entry, (run.asked.get(entry) ?? 0) + times);
     }
+    for (const name of recordedNames()) run.recorded.add(name);
     if (c.id in differences) {
       run.met.add(c.id);
       if (found.length === 0) {
@@ -3383,8 +3657,12 @@ export function reportLine(hub: Hub, run: Run, faults: number): string {
   const answers = declared.filter((capability) => ANSWERS.includes(capability));
   const skipped = [...run.skipped.values()].reduce((sum, n) => sum + n, 0);
   const uncalled = Object.entries(hub.adapter.formats)
-    .filter(([, fa]) => fa.callerRefusals === false)
-    .map(([name]) => name)
+    .flatMap(([name, fa]) => [
+      ...(fa.callerRefusals === false ? [name] : []),
+      ...(fa.also ?? [])
+        .filter((other) => other.callerRefusals === false)
+        .map((other) => `${name} (${other.factory})`),
+    ])
     .sort();
   const skips =
     lacked.length === 0
@@ -3427,7 +3705,41 @@ export function endFaults(hub: Hub, run: Run): string[] {
     ...declared
       .filter((capability) => !ANSWERS.includes(capability) && !run.skipped.has(capability))
       .map((capability) => `the declared ${capability} marks no case of the suite`),
+    ...exportFaults(hub.adapter, run.recorded),
   ];
+}
+
+/**
+ * The package's exports held to the reader both ways: each is asked, as a format's factory, its
+ * standard format or its judge of options, or through {@link recorded} in the run, or is set
+ * aside with a reason; and no name set aside is asked, or is no export, and no name asked is no
+ * export.
+ */
+export function exportFaults(adapter: Adapter, called: ReadonlySet<string>): readonly string[] {
+  const exported = new Set(Object.keys(adapter.exports.index));
+  const asked = new Set(called);
+  for (const fa of Object.values(adapter.formats).flatMap((one) => [one, ...(one.also ?? [])])) {
+    asked.add(fa.factory);
+    if (fa.standard !== undefined) asked.add(fa.standard.name);
+    if (fa.violations !== undefined) asked.add(fa.violations.name);
+  }
+  const aside = adapter.exports.setAside;
+  const faults: string[] = [];
+  for (const name of [...exported].sort()) {
+    if (!asked.has(name) && !(name in aside)) {
+      faults.push(`the package's export ${name} is neither asked nor set aside`);
+    }
+  }
+  for (const [name, reason] of Object.entries(aside).sort()) {
+    if (asked.has(name)) faults.push(`${name} is set aside, and the reader asks it`);
+    if (!exported.has(name)) faults.push(`${name} is set aside, and is no export of the package`);
+    if (reason.trim() === '') faults.push(`${name} is set aside for no reason`);
+  }
+  for (const name of [...asked].sort()) {
+    if (!exported.has(name))
+      faults.push(`the reader asks ${name}, which is no export of the package`);
+  }
+  return faults;
 }
 
 /**
@@ -3572,6 +3884,35 @@ export function failingCases(
   return out;
 }
 
+/**
+ * The members of each object `fa` makes, of the library's refusals, of the reader's where it
+ * takes them, and its standard one, held both ways to the entries the reader asks: a member
+ * no entry asks, and an entry of no member, each a line.
+ */
+export function memberFaults(fa: FormatAdapter): readonly string[] {
+  const asked = entryNames(fa);
+  const made: (readonly [string, () => object])[] = [
+    [fa.factory, () => fa.make(undefined, false)],
+    ...(fa.callerRefusals === false
+      ? []
+      : [[`${fa.factory} with the reader's refusals`, () => fa.make(undefined, true)] as const]),
+    ...(fa.standard === undefined
+      ? []
+      : [[fa.standard.name, () => (fa.standard as { format: object }).format] as const]),
+  ];
+  const faults: string[] = [];
+  for (const [name, make] of made) {
+    const members = functionMembers(make());
+    for (const m of members.filter((one) => !asked.includes(one))) {
+      faults.push(`${name} has the member ${m}, which no entry asks`);
+    }
+    for (const m of asked.filter((one) => !members.includes(one))) {
+      faults.push(`${name} has no member ${m}, which an entry asks`);
+    }
+  }
+  return faults;
+}
+
 /** The function members of a format, by name, which the reflection test holds the entries to. */
 export function functionMembers(format: object): readonly string[] {
   return Reflect.ownKeys(format)
@@ -3631,11 +3972,38 @@ export function entryPointProof(hub: Hub, adapter: Adapter, format: string): rea
   if (fa === undefined) return [`${format} is of no format of the adapter`];
   const unseen: string[] = [];
   for (const member of entryNames(fa).filter((m) => fa.unasked?.[m] === undefined)) {
+    // An answer that is a boolean is planted negated, since the one before it may be the same;
+    // any other answer is planted stale, and one the same of every call is named as such.
+    const answers = new Set<string>();
     const stale = staleMember();
-    const planted = plantedAdapter(adapter, format, (made) => withMember(made, member, stale));
-    if (failingCases(hub, planted, format).length === 0) unseen.push(member);
+    const plant =
+      (original: (...args: unknown[]) => unknown) =>
+      (...args: unknown[]): unknown => {
+        const now = outcomeOf(() => original(...args));
+        if ('value' in now) {
+          answers.add(describeAnswer(now.value));
+          if (typeof now.value === 'boolean') return !now.value;
+        }
+        return stale(original)(...args);
+      };
+    const planted = plantedAdapter(adapter, format, (made) => withMember(made, member, plant));
+    if (failingCases(hub, planted, format).length > 0) continue;
+    unseen.push(
+      answers.size === 1
+        ? `${member}, which answers ${[...answers][0] ?? ''} of every case it is asked, so no ` +
+            'stale answer of it differs'
+        : member,
+    );
   }
   return unseen;
+}
+
+/** An answer as the proofs name it: its JSON, or its kind where it has none. */
+function describeAnswer(answer: unknown): string {
+  const text = outcomeOf(() =>
+    JSON.stringify(answer, (_k, v: unknown) => (typeof v === 'bigint' ? `${String(v)}n` : v)),
+  );
+  return 'value' in text && typeof text.value === 'string' ? text.value : typeof answer;
 }
 
 /**
@@ -3652,6 +4020,7 @@ export function rangedReadProof(hub: Hub, adapter: Adapter, format: string): rea
     const at = 1 + (entry.extra?.length ?? 0);
     for (const [side, host] of RANGE_PLANTS) {
       if (host === 'object' && fa.readsOctets === false) continue;
+      if (host === 'string' && fa.readsStrings === false) continue;
       const planted = plantedAdapter(adapter, format, (made) =>
         withMember(made, entry.name, (original) => (...args) => {
           const text = args[0];
@@ -3689,43 +4058,126 @@ export function callerProofCase(hub: Hub, adapter: Adapter, format: string): Hub
     );
 }
 
-export function describeReaderProofs(adapter: Adapter): void {
+/**
+ * The plants of a refusal's fields the library may hold that a case states none of: a count on a
+ * syntax refusal, and an index on a constraint refusal, each set on the error every raising read
+ * of `format` throws. An adapter that passes on neither field from the error lets the plant pass,
+ * and is found. The plants unseen, after the baseline of each case holds, or none.
+ */
+export function refusalFieldsProof(hub: Hub, adapter: Adapter, format: string): readonly string[] {
+  const fa = adapter.formats[format];
+  if (fa === undefined) return [`${format} is of no format of the adapter`];
+  const limits = limitNames(hub, format);
+  const judged = (o: HubCase): boolean =>
+    o.format === format &&
+    o.input !== undefined &&
+    marksOf(hub, adapter, o).skipping.length === 0 &&
+    adapter.differences?.[o.id] === undefined;
+  const all = hub.suite.files.flatMap((file) => file.cases);
+  const plants: readonly (readonly [string, HubCase | undefined, string, number])[] = [
+    [
+      'a count on a syntax refusal',
+      all.find(
+        (o) => judged(o) && o.refused?.reason !== undefined && !limits.includes(o.refused.reason),
+      ),
+      'count',
+      7,
+    ],
+    [
+      'an index on a constraint refusal',
+      all.find(
+        (o) =>
+          judged(o) &&
+          o.refused?.constraint !== undefined &&
+          !limits.includes(o.refused.constraint),
+      ),
+      'index',
+      0,
+    ],
+  ];
+  const unseen: string[] = [];
+  const planted = { ...hub, adapter };
+  for (const [what, c, field, figure] of plants) {
+    if (c === undefined) continue;
+    const baseline = judgeCase(planted, c);
+    if (baseline.length > 0) {
+      unseen.push(`with nothing planted, ${c.id} fails: ${baseline.join('; ')}`);
+      continue;
+    }
+    const raising = fa.reads.filter((entry) => entry.kind === 'raising').map((e) => e.name);
+    const withField = plantedAdapter(adapter, format, (made) =>
+      raising.reduce(
+        (held, name) =>
+          withMember(held, name, (original) => (...args) => {
+            const outcome = outcomeOf(() => original(...args));
+            if ('value' in outcome) return outcome.value;
+            const thrown = outcome.thrown;
+            throw typeof thrown === 'object' && thrown !== null
+              ? Object.create(thrown, { [field]: { value: figure, enumerable: true } })
+              : thrown;
+          }),
+        made,
+      ),
+    );
+    if (judgeCase({ ...hub, adapter: withField }, c).length === 0)
+      unseen.push(`${what}, of ${c.id}`);
+  }
+  return unseen;
+}
+
+/**
+ * The proofs of the reader over the hub's suite, by plants in the library's answers, and the
+ * capabilities the adapter declares held whole to `declared`, the list the port's test states.
+ */
+export function describeReaderProofs(adapter: Adapter, declared: readonly string[]): void {
+  describe(`the capabilities ${adapter.hub}'s adapter declares`, () => {
+    it('are exactly those the port states', () => {
+      expect(Object.keys(adapter.declared ?? {}).sort()).toEqual([...declared].sort());
+    });
+  });
   const where = hubCases(adapter.hub);
   if ('missing' in where) return;
   const opened = openHub(adapter, where.directory);
   if ('faults' in opened) return;
-  const hub = opened;
   describe(`the reader of ${adapter.hub}, given a wrong answer of the library`, () => {
-    for (const [name, fa] of Object.entries(adapter.formats)) {
-      it(`asks each member of ${name}'s formats, and no member they lack`, () => {
-        expect(functionMembers(fa.make(undefined, false))).toEqual(entryNames(fa));
-        if (fa.callerRefusals !== false) {
-          expect(functionMembers(fa.make(undefined, true))).toEqual(entryNames(fa));
-        }
-        if (fa.standard !== undefined) {
-          expect(functionMembers(fa.standard.format)).toEqual(entryNames(fa));
-        }
-      });
-
-      it(`fails a case of ${name} where any one entry point answers wrongly`, () => {
-        expect(entryPointProof(hub, adapter, name)).toEqual([]);
-      });
-
-      it(`fails a case of ${name} where a ranged read reads from its text's start or to its end`, () => {
-        expect(rangedReadProof(hub, adapter, name)).toEqual([]);
-      });
-
-      // A format whose cases refuse no text takes no caller refusal the suite can prove.
-      const refused = callerProofCase(hub, adapter, name);
-      if (fa.callerRefusals === false) {
-        it.skip(`fails a case of ${name} where the reader's caller refusal is not the one that refuses: ${name} takes no caller's refusal`, () =>
-          undefined);
-      } else if (refused !== undefined) {
-        it(`fails a case of ${name} where the reader's caller refusal is not the one that refuses`, () => {
-          const planted: Hub = { ...hub, plant: { callerAsLibrary: true } };
-          expect(judgeCase(hub, refused)).toEqual([]);
-          expect(judgeCase(planted, refused)).not.toEqual([]);
+    for (const [format, main] of Object.entries(adapter.formats)) {
+      // Each object of the format is proved alone, as an adapter of its own.
+      for (const [at, fa] of [main, ...(main.also ?? [])].entries()) {
+        const name = at === 0 ? format : `${format} (${fa.factory})`;
+        const { also: _also, ...one } = fa;
+        const hub = byFormat(opened, format, one);
+        const adapter = hub.adapter;
+        it(`asks each member of ${name}'s formats, and no member they lack`, () => {
+          expect(memberFaults(fa)).toEqual([]);
         });
+
+        it(`fails a case of ${name} where any one entry point answers wrongly`, () => {
+          expect(entryPointProof(hub, adapter, format)).toEqual([]);
+        });
+
+        it(`fails a case of ${name} where a ranged read reads from its text's start or to its end`, () => {
+          expect(rangedReadProof(hub, adapter, format)).toEqual([]);
+        });
+
+        it(`fails a case of ${name} whose refusal holds a field the case states none of`, () => {
+          expect(refusalFieldsProof(hub, adapter, format)).toEqual([]);
+        });
+
+        // A format whose cases refuse no text takes no caller refusal the suite can prove.
+        const refused = callerProofCase(hub, adapter, format);
+        if (fa.callerRefusals === false) {
+          it.skip(`fails a case of ${name} where the reader's caller refusal is not the one that refuses: ${name} takes no caller's refusal`, () =>
+            undefined);
+        } else if (refused !== undefined) {
+          it(`fails a case of ${name} where the reader's caller refusal is not the one that refuses`, () => {
+            const planted: Hub = { ...hub, plant: { callerAsLibrary: true } };
+            expect(judgeCase(hub, refused)).toEqual([]);
+            expect(judgeCase(planted, refused)).not.toEqual([]);
+          });
+        } else {
+          it.skip(`fails a case of ${name} where the reader's caller refusal is not the one that refuses: no case of ${name} refuses a text`, () =>
+            undefined);
+        }
       }
     }
   });

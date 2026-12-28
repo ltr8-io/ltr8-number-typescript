@@ -77,10 +77,9 @@ adapter gives. `test/hub/engine.test.ts` proves, by a small made-up library, eac
 contract this library's suite does not reach, each by a wrong answer it fails.
 `test/hub/number.ts` is this library's adapter: its formats, their entry points, its refusals, the
 caller's refusals each read and write is asked through as well, the helpers it asks beside the
-formats, each through a recorder, and the figures a run comes to (`COUNTS`).
-`test/hub/number.test.ts` runs the suite through it, proves by planted wrong answers each
-comparison over this library's cases, and holds the package's exports to the names the reader asks
-and those set aside. `test/hub/twice.test.ts` works out from each case of `binary32` and
+formats, each through the reader's recorder, the package's exports it sets aside, each with why,
+and the figures a run comes to (`COUNTS`). `test/hub/number.test.ts` runs the suite through it,
+and proves by planted wrong answers each comparison over this library's cases. `test/hub/twice.test.ts` works out from each case of `binary32` and
 `hex-float32` what the README holds a port that rounds a binary32 twice to, and holds the list of
 differences and the port's reads to it. Each case's judge tells a tally every entry point it asks,
 and is faulted for one the case's shape requires and it did not ask, and for one it asked that the
