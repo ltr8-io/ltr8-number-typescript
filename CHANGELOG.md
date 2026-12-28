@@ -5,6 +5,95 @@ port; its patch is this port's own.
 
 ## Unreleased
 
+Formats in place of the parser, for ltr8-io/ltr8-io-standards#99, as the Java port's are. Against
+1.0.0 it removes released names and changes released answers; it is not released, and no version
+is set for it.
+
+What a caller of 1.0.0 loses:
+
+- `numberParser` and the types `NumberParser` and `NumberParserOptions`, with a parser's
+  `parseSafeInteger`, `parseInt64`, `parseBigInt`, `parseDecimal`, `parseNumber`,
+  `parseBinary32`, `parseHexFloat` and `parseHexFloat32`, the `tryParse...` of each, each
+  `...Refusal`, `violation` and `options`. The README's table, From 1.0, names the call that
+  replaces each.
+- A grammar's `refusal`, `scanRefusal`, `rationalRefusal` and `complexRefusal`, and the types of
+  the refusal as data: `NumberRefusal`, `SyntaxRefusal`, `ConstraintRefusal`, `LimitRefusal` and
+  the rest. The errors carry the same.
+
+What it gains:
+
+- A format a type, each a frozen object of functions made from its own options:
+  `integerFormat`, `decimalFormat`, `floatFormat`, `rationalFormat` and `complexFormat`, with
+  `STANDARD_INTEGER_FORMAT`, `STANDARD_DECIMAL_FORMAT`, `STANDARD_FLOAT_FORMAT`,
+  `STANDARD_RATIONAL_FORMAT` and `STANDARD_COMPLEX_FORMAT` of no option. `format.options` answers
+  what holds, the defaults included. A format's options are the grammar's and its own, read once
+  where it is made; options that cannot hold together make no format, a `RangeError`.
+- Each format's reads, `read`, `readString` and the reads of its other types, with a `tryRead...`
+  beside each and `isValid`, of a string whole or a range `from` to `to`, an index into the whole
+  text. A range that is no range of the text, `null` among its bounds, is a `RangeError` from every
+  read, quiet ones included. The integer format reads a `bigint`, one of 64 bits signed
+  (`readInt64`) or unsigned (`readUint64`, new), and a safe integer; the float format a hexadecimal
+  float too (`readHexFloat`). The rational and the complex formats read to a caller's own value,
+  `readValue`.
+- Each format's writes, `write`, `writeString` and of the rational and the complex `writeParts`,
+  with `isWritable` and the rest, which answer `false` for what is no value of their type and throw
+  nothing of their own. A write judges the text it spells by the format's own read, so it is held
+  to the length, the size, the bounds and the step, and a refusal of a length carries the count of
+  the text it would have written. A check and a write read the value once, by its fields.
+- How each type is written. A float in its shortest digits, in ECMAScript's layout, `-0` kept; a
+  binary32 in its own shortest digits, and a `number` no binary32 holds refused as
+  `NumberTextError` of `WIDTH`. A decimal with its scale kept, a lowercase `e` and a sign on its
+  exponent, `1e+3`, and plain under `refuseExponent`, `1000`. The owner: "if the source is a
+  BigDecimal and is stored as 1x10^3 and it is being written to a decimal format with
+  refuse_exponent true, why refuse it? 1000 is a valid number that another program reading with the
+  same schema could read. So why reject it?" A complex with both parts, `42+0i`. The owner: "yes..
+  I think 42+0i makes sense." A rational as given, not reduced, `2/4`. The owner: "For languages
+  without Rational I don't think we should be requiring calculation."
+- `IntegerReadRefusal`, `IntegerWriteRefusal` and the read and write refusal of each other type,
+  whose methods answer the error a refused read or write throws; `INTEGER_READ_REFUSAL` and the
+  rest are the library's. A read's are handed the very text, its range, the format and why. A
+  write's are handed the text it spelt, never the value, and of a length the count alone. Each
+  method is read once where the format is made, and called with the caller's object as `this`.
+- An integer's `size`, `{ bits, signed }`, of ltr8-io/ltr8-number#84, refused as the constraint
+  `SIZE`, with its bits as the `bound` and `signed`. A bound outside the size makes no format.
+- `allowLeadingZeros`, `refuseExponent`, `maxIntegerDigits`, `maxDecimalIntegerDigits` and
+  `maxFractionDigits`, of ltr8-io/ltr8-number#72. A digit bound refuses as `CHARACTER` at the first
+  digit past it.
+- The float format's `width`, `'BINARY64'` or `'BINARY32'`, in place of the reads of each.
+- `decimalWriter(options)`, of ltr8-io/ltr8-number#72, which writes an exact decimal plain to
+  places: `maxFractionDigits`, `minFractionDigits`, `rounding` and `maxIntegerDigits`, which it
+  refuses past as the constraint `MAX_INTEGER_DIGITS`.
+- `NumberConstraintError` carries `count`, the code points of the text refused, beside the `bound`
+  of a length, and `signed` of a size. An integer whose digits written out broke `maxLength`, where
+  its text did not, has no count. The owner: "agree with no count when the value written out broke
+  it".
+- `NumberTextError`, a `RangeError` with a `reason` of `NumberTextReason`, whose one member is
+  `WIDTH`: what a write of a float throws where no text of its width spells the value.
+- The reasons `NAN` and `INFINITY`, and the limit `RANGE` of `readUint64`, with a bound of 0 or
+  2^64 - 1.
+
+What changed:
+
+- A special value whole, where the format reads no special value, is refused as `NAN` or
+  `INFINITY` at 0, and no longer as `CHARACTER` at its point. One the format reads, read to a type
+  that holds none, is still `SPECIAL_VALUE`. A NaN under any bound or step of a float is refused as
+  `NAN` at 0.
+- A float format that reads no infinity, which is every one without `allowSpecialValues`, refuses
+  a finite text that rounds to an infinity as `REFUSE_OVERFLOW`, as `refuseOverflow` does. 1.0.0
+  read `1e999` as `Infinity` unless `refuseOverflow` was given. A hexadecimal float that rounds to
+  an infinity is refused always.
+- A float's bounds are rounded once to its width where the format is made, and judge the float a
+  text rounds to; 1.0.0 judged the exact value. The step judges the exact value still. A bound that
+  rounds to an infinity makes no format. The owner, on ltr8-io/ltr8-number#93: "yes.. the Java
+  reading is the right approach for every language."
+- A real alone, `42`, reads as a complex of no imaginary part.
+- `floatText(Infinity)` is `.inf`, and was `+.inf`; `.inf` and `+.inf` are both read
+  (ltr8-io/ltr8-number#95). Every other answer of the functions of a form and of a value is
+  1.0.0's.
+- A refusal of a length carries its count, of a read and of a write.
+- The limit `RANGE` of a value below 0 under an unsigned read says `less than 0, the least the
+read holds`.
+
 ## 1.0.0 - 2026-12-17
 
 The first release (ltr8-io/ltr8-number#7). It reads a number's text in full, against a grammar the
