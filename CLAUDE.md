@@ -78,16 +78,21 @@ contract this library's suite does not reach, each by a wrong answer it fails.
 `test/hub/number.ts` is this library's adapter: its formats, their entry points, its refusals, the
 caller's refusals each read and write is asked through as well, the helpers it asks beside the
 formats, each through the reader's recorder, the package's exports it sets aside, each with why,
-and the figures a run comes to (`COUNTS`). `test/hub/number.test.ts` runs the suite through it,
-and proves by planted wrong answers each comparison over this library's cases. `test/hub/twice.test.ts` works out from each case of `binary32` and
-`hex-float32` what the README holds a port that rounds a binary32 twice to, and holds the list of
-differences and the port's reads to it. Each case's judge tells a tally every entry point it asks,
-and is faulted for one the case's shape requires and it did not ask, and for one it asked that the
-shape does not require; the totals over the suite are held to exact figures, which change with the
-pin. It finds the hub where `LTR8_HUB_NUMBER` names a checkout, or in the directory `LTR8_HUBS`
-names, or in `.references/hubs/`, or beside this repository. **A hub that is not found reads
-green**: its cases skip unless `LTR8_REQUIRE_HUB_VECTORS` is set, as CI and the release set it. The
-commit is pinned in `scripts/fetch-references.sh`, and moving it is a change like any other.
+the names the README states in prose alone, the fields a refusal holds, and the figures a run comes
+to (`COUNTS`). `test/hub/gives.ts` holds the lines the reader finds of each case this port rounds
+twice, which each difference states. `test/hub/number.test.ts` runs the suite through the adapter,
+and proves by planted wrong answers each comparison over this library's cases.
+`test/hub/twice.test.ts` works out from each case of `binary32` and `hex-float32` what the README
+holds a port that rounds a binary32 twice to, and holds the list of differences and the port's
+reads to it. Each case's judge tells a tally every entry point it asks, and is faulted for one the
+case's shape requires and it did not ask, and for one it asked that the shape does not require; the
+totals over the suite are held to exact figures, which change with the pin. It finds the hub where
+`LTR8_HUB_NUMBER` names a checkout, or in the directory `LTR8_HUBS` names, or in
+`.references/hubs/`, or beside this repository. **A hub that is not found reads green**: its cases
+skip unless `LTR8_REQUIRE_HUB_VECTORS` is set, as CI and the release set it. The commit is pinned in
+`scripts/fetch-references.sh`, and moving it is a change like any other. The script writes the
+commit it checked out to `PIN` beside the cases; the adapter states the same commit as `pin`, and
+the reader faults a checkout at another, and one with no `PIN` where the hub is required.
 
 Packing builds first (`prepack`), so an archive made by `npm pack` or any publish holds the source
 at hand, never a `dist/` left from an earlier build.

@@ -1,10 +1,13 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 import {
+  readReadme,
+  describeThrown,
+  lengthCeiling,
   answerText,
   breaks,
   capabilitiesOf,
@@ -44,6 +47,7 @@ const FORMAT: Format = {
   textConstraints: ['min_length'],
   twoUnitLengths: ['max_length'],
   writes: false,
+  writesValue: true,
   writerReasons: ['YEAR', 'RANGE'],
   writerOptions: ['strict'],
 };
@@ -61,11 +65,21 @@ const README: Readme = {
   exactBounds: [],
   unbroken: [{ name: 'max_items', formats: ['x'] }],
   capabilities: new Map(),
+  tabled: {},
+  ofFormats: {},
+  named: new Map(),
 };
+
+/** The directories written, each removed when the file's tests end. */
+const DIRECTORIES: string[] = [];
+afterAll(() => {
+  for (const directory of DIRECTORIES) rmSync(directory, { recursive: true, force: true });
+});
 
 /** A directory holding `files`, each a name and its text. */
 function directoryOf(files: Readonly<Record<string, string>>): string {
   const directory = mkdtempSync(join(tmpdir(), 'ltr8-suite-'));
+  DIRECTORIES.push(directory);
   for (const [name, text] of Object.entries(files)) writeFileSync(join(directory, name), text);
   return directory;
 }
@@ -403,7 +417,9 @@ describe('the README outside the contract', () => {
     );
     expect(faultsOf(listed)).toEqual([]);
     const lines = listed.split('\n');
-    expect(limitsOf(lines, []).limits).toEqual([{ refusal: 'RANGE', reads: ['x'] }]);
+    expect(limitsOf(lines, []).limits).toEqual([
+      { refusal: 'RANGE', reads: ['x'], bound: { low: 9n, high: 9n } },
+    ]);
     // The capabilities' names are any in backquotes.
     expect(
       faultsOf(readme.replace('| `count` | 0 |', '| `count` | 0 |\n| `epoch-seconds` | 2 |')),
@@ -573,6 +589,160 @@ describe('the tally of a case', () => {
     ]);
     expect(unrequiredFaults(['read', 'isValid'], asked)).toEqual([
       "fault of the judge: it asked write, which the case's shape does not ask",
+    ]);
+  });
+});
+
+describe('each fault of a case, a file and a text, by a case or file of its own', () => {
+  const textless: Format = { ...FORMAT, readsText: false };
+  const cases: readonly (readonly [Readonly<Record<string, Json>>, string, Format | undefined])[] =
+    [
+      [
+        { input: 'a', accepted: 'a', more: 1 },
+        'holds the key more, which the contract does not name',
+        undefined,
+      ],
+      [{ format: 7, input: 'a', accepted: 'a' }, 'its format is not a string', undefined],
+      [{ options: 'x', input: 'a', accepted: 'a' }, 'its options are not an object', undefined],
+      [
+        { options: { strict: [0xd800, 0xdc00] }, input: 'a', accepted: 'a' },
+        'its options hold a text that',
+        undefined,
+      ],
+      [
+        { input: 'a', octets: 'ff', accepted: 'a' },
+        'holds input and octets, and at most one',
+        undefined,
+      ],
+      [{ octets: 'FF', accepted: 'a' }, 'its octets are not lower-case base16', undefined],
+      [
+        { octets: '61', accepted: 'a' },
+        'its octets are well-formed UTF-8, which a case states',
+        undefined,
+      ],
+      [{ input: 'a', accepted: 'a' }, 'holds input, and x reads no text', textless],
+      [
+        { input: 'a', accepted: 'a', written: [0x61] },
+        'its written is an array of code points',
+        undefined,
+      ],
+      [{ value: { a: [0xd800, 0xdc00] }, written: 'a' }, 'its value holds a text that', undefined],
+      [
+        { input: 'a', accepted: { a: [0xd800, 0xdc00] } },
+        'its accepted holds a text that',
+        undefined,
+      ],
+      [{ input: 'a' }, 'holds a text, and not exactly one of refused and accepted', undefined],
+      [
+        { input: 'a', refused: { options: true } },
+        'holds a text, and its refusal is of the options',
+        undefined,
+      ],
+      [{ value: 'a' }, 'holds a value, and not exactly one of refused and written', undefined],
+      [
+        { value: 'a', refused: { options: true } },
+        'holds a value, and its refusal is of the options',
+        undefined,
+      ],
+      [
+        { accepted: 'a' },
+        'holds no text and no value, and is not refused for its options',
+        undefined,
+      ],
+      [
+        { format: 'nope', input: 'a', accepted: 'a' },
+        'its format nope is not one the README lists',
+        undefined,
+      ],
+      [
+        { options: { nope: 1 }, input: 'a', accepted: 'a' },
+        'its option nope is not one the README lists for x',
+        undefined,
+      ],
+      [
+        { input: '\ud800', accepted: 'a' },
+        'its input is a string holding a lone surrogate',
+        undefined,
+      ],
+      [
+        { input: '\udc00', accepted: 'a' },
+        'its input is a string holding a lone surrogate',
+        undefined,
+      ],
+      [
+        { input: 7, accepted: 'a' },
+        'its input is neither a string nor an array of code points',
+        undefined,
+      ],
+      [
+        { input: [0x110000], accepted: 'a' },
+        'its input is an array holding what is no code point',
+        undefined,
+      ],
+      [
+        { input: [0xd800, 0xdc00], accepted: 'a' },
+        'its input is an array holding a high surrogate directly followed by a low one',
+        undefined,
+      ],
+    ];
+  it.each(cases)('%j: %s', (raw, fault, format) => {
+    const read = (() => {
+      // Written as JSON of no layout, so that a key the contract does not name is kept.
+      const one = JSON.stringify({ id: 'f.1', format: 'x', ...raw });
+      const directory = directoryOf({
+        'f.json': `{"family": "f", "about": "It is a family.", "cases": [\n${one}\n]}\n`,
+      });
+      const file = readSuite(directory, { x: format ?? FORMAT }, README).files[0];
+      return file?.faults.map((f) => f.fault.replace(/^f\.1: /u, '')).join('\n') ?? '';
+    })();
+    expect(read).toContain(fault);
+  });
+
+  const files: readonly (readonly [string, string])[] = [
+    ['{"family": "f", "about": "A.", "cases": [', 'is not JSON'],
+    ['[]\n', 'is not one JSON object'],
+    ['{"family": "f", "about": "A.", "cases": [7]}\n', 'case 0: is not an object'],
+    ['{"family": "f", "about": "A.", "cases": [null]}\n', 'holds null at'],
+    ['{"family": "f", "cases": [], "about": "A."}\n', 'not family, about, cases'],
+    ['{"family": "g", "about": "A.", "cases": []}\n', 'its family is "g", not its name'],
+    ['{"family": "f", "about": "A", "cases": []}\n', 'its about is not a string ending in "."'],
+    ['{"family": "f", "about": "A.", "cases": {}}\n', 'its cases are not an array'],
+    [
+      '{"family": "f", "about": "A.", "cases": [\n{"id": "f.1", "format": "x", "input": "a", "accepted": "a"},\n{"id": "f.1", "format": "x", "input": "b", "accepted": "b"}\n]}\n',
+      'f.1: the id is also in f.json',
+    ],
+    ['{"family": "f",  "about": "A.", "cases": []}\n', 'is not laid out as the contract fixes'],
+  ];
+  it.each(files)('%j: %s', (text, fault) => {
+    const read =
+      readSuite(directoryOf({ 'f.json': text }), { x: FORMAT }, README).files[0]?.faults.map(
+        (f) => f.fault,
+      ) ?? [];
+    expect(read.join('\n')).toContain(fault);
+  });
+
+  it('names where a file departs from the layout, keeps a value of no text, and counts a mark', () => {
+    // The first character that differs is the second space; each side is shown about it.
+    const text = '{"family": "f",  "about": "A.", "cases": []}\n';
+    const laid = '{"family": "f", "about": "A.", "cases": [\n]}\n';
+    expect(
+      readSuite(directoryOf({ 'f.json': text }), { x: FORMAT }, README).files[0]?.faults.map(
+        (f) => f.fault,
+      ),
+    ).toEqual([
+      `is not laid out as the contract fixes: line 1 holds ${JSON.stringify(text)} where the ` +
+        `layout writes ${JSON.stringify(laid)}`,
+    ]);
+    const c = read({ input: 'a', accepted: ['a', 'b'] });
+    expect(typeof c === 'string' ? c : c.accepted).toEqual(['a', 'b']);
+    expect(describeThrown('x')).toBe('a thrown string: x');
+    expect(octetCodePoints(Uint8Array.of(0xef, 0xbb, 0xbf, 0x31))).toBe(2);
+    expect(lengthCeiling(README, 'z', undefined)).toBeUndefined();
+  });
+
+  it('faults a README that is not there', () => {
+    expect(readReadme(directoryOf({}))).toEqual([
+      { file: 'README.md', fault: 'there is none, and this reader reads version 3' },
     ]);
   });
 });

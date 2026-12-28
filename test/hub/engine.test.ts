@@ -1,10 +1,23 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 import {
+  alteredText,
+  adapterFaults,
+  adapterNotes,
+  boundOf,
+  checkoutPin,
+  lengthFaults,
+  optionsRefusalProof,
+  pinFaults,
+  recordedMember,
+  sameVerdictMember,
+  unaskedEntryFaults,
+  differenceFault,
+  type Run,
   type Adapter,
   breaks,
   lengthBound,
@@ -70,20 +83,44 @@ interface Refused {
   readonly bound?: number;
 }
 
-/** The made-up library's refusal. */
+/** What each refusal refuses for, kept off the refusal's own fields. */
+const REFUSED = new WeakMap<object, Refused>();
+
+/**
+ * The made-up library's refusal, or a caller's of a read or a write: its own fields its figures
+ * alone, as a refusal holds nothing of the input.
+ */
 class ToyError extends Error {
   readonly index?: number;
   readonly count?: number;
   readonly bound?: number;
-  constructor(
-    readonly refused: Refused,
-    readonly caller = false,
-  ) {
+  readonly caller?: 'read' | 'write';
+  constructor(refused: Refused, caller?: 'read' | 'write') {
     super(`refused for ${refused.name}`);
+    REFUSED.set(this, refused);
+    if (caller !== undefined) this.caller = caller;
     if (refused.index !== undefined) this.index = refused.index;
     if (refused.count !== undefined) this.count = refused.count;
     if (refused.bound !== undefined) this.bound = refused.bound;
   }
+
+  /** What it refuses for, of it or of the error it was made over. */
+  get refused(): Refused {
+    return refusedOf(this);
+  }
+}
+
+/** What `error` refuses for, or the error it was made over, through its prototypes. */
+function refusedOf(error: object): Refused {
+  for (
+    let at: object | null = error;
+    at !== null;
+    at = Object.getPrototypeOf(at) as object | null
+  ) {
+    const refused = REFUSED.get(at);
+    if (refused !== undefined) return refused;
+  }
+  throw new TypeError('no refusal');
 }
 
 /** The options of the library's formats that make none. */
@@ -92,7 +129,8 @@ class ToyOptionsError extends RangeError {}
 /** Where a refusal of the library is made: its own, or a caller's. */
 type Refuse = (refused: Refused) => Error;
 const LIBRARY: Refuse = (refused) => new ToyError(refused);
-const CALLER: Refuse = (refused) => new ToyError(refused, true);
+const CALLER: Refuse = (refused) => new ToyError(refused, 'read');
+const CALLER_WRITE: Refuse = (refused) => new ToyError(refused, 'write');
 
 const LIMIT = 2_147_483_647;
 
@@ -227,6 +265,7 @@ function tenthsFormat(options: TenthsOptions = {}) {
     return spelt;
   };
   return Object.freeze({
+    maxLength,
     read: value,
     tryRead: (text: string | Uint8Array, from?: number, to?: number) =>
       valid(text, from, to) ? value(text, from, to) : undefined,
@@ -265,12 +304,17 @@ function tenthsFormat(options: TenthsOptions = {}) {
       destination.set(octets, offset);
       return offset + octets.length;
     },
-    writeString: (text: string) => {
-      const scanned = scan(text, 0, text.length);
+    // A text written as it is given, of a range of a larger text; an index counts from its start.
+    writeString: (text: string, from = 0, to = text.length) => {
+      const scanned = scan(text, from, to);
       if ('kind' in scanned) throw write(scanned);
-      return text;
+      return text.slice(from, to);
     },
-    isWritableString: (text: string) => valid(text),
+    isWritableString: (text: string, from?: number, to?: number) => valid(text, from, to),
+    // Reads that take one end of a range: the text to its end from `from`, or from its start to
+    // `to`.
+    readFrom: (text: string | Uint8Array, from: number) => value(text, from),
+    readTo: (text: string | Uint8Array, to: number) => value(text, 0, to),
   });
 }
 
@@ -294,10 +338,13 @@ function tenthsOptionViolations(options: TenthsOptions): readonly string[] {
 }
 
 /** The format `tag`: lower-case letters, whose value is its text. */
-function tagFormat(options: { minLength?: number; maxLength?: number; refuse?: Refuse } = {}) {
+function tagFormat(
+  options: { minLength?: number; maxLength?: number; refuse?: Refuse; writeRefuse?: Refuse } = {},
+) {
   const maxLength = options.maxLength ?? 8;
   const minLength = options.minLength ?? 0;
   const refuse = options.refuse ?? LIBRARY;
+  const writeRefuse = options.writeRefuse ?? LIBRARY;
   const scan = (text: string, from: number, to: number): Refused | undefined => {
     const length = codePoints(text, from, to);
     if (length > maxLength) {
@@ -319,9 +366,14 @@ function tagFormat(options: { minLength?: number; maxLength?: number; refuse?: R
     return text.slice(from, to);
   };
   return Object.freeze({
+    maxLength,
     read,
     isValid: (text: string, from = 0, to = text.length) => scan(text, from, to) === undefined,
-    write: (tag: string) => read(tag),
+    write: (tag: string) => {
+      const refused = scan(tag, 0, tag.length);
+      if (refused !== undefined) throw writeRefuse(refused);
+      return tag;
+    },
     isWritable: (tag: string) => scan(tag, 0, tag.length) === undefined,
   });
 }
@@ -329,7 +381,9 @@ function tagFormat(options: { minLength?: number; maxLength?: number; refuse?: R
 /** The grammar of a tag, beside its format: its functions, which take no caller's refusal. */
 function tagGrammar(options: { minLength?: number; maxLength?: number } = {}) {
   const format = tagFormat(options);
+  const maxLength = format.maxLength;
   return Object.freeze({
+    maxLength,
     parseTag: (text: string, from?: number, to?: number) => format.read(text, from, to),
     isTag: (text: string, from?: number, to?: number) => format.isValid(text, from, to),
   });
@@ -339,9 +393,12 @@ function tagGrammar(options: { minLength?: number; maxLength?: number } = {}) {
  * The format `wide`: digits, each `k` after them three zeros more, whose value is its digits. Its
  * `max_length` counts the text read; a write judges the text it writes, its length first.
  */
-function wideFormat(options: { maxLength?: number; max?: bigint; refuse?: Refuse } = {}) {
+function wideFormat(
+  options: { maxLength?: number; max?: bigint; refuse?: Refuse; writeRefuse?: Refuse } = {},
+) {
   const maxLength = options.maxLength ?? 8;
   const refuse = options.refuse ?? LIBRARY;
+  const writeRefuse = options.writeRefuse ?? LIBRARY;
   const judge = (digits: string): Refused | undefined => {
     const length = Array.from(digits).length;
     if (length > maxLength) {
@@ -380,25 +437,42 @@ function wideFormat(options: { maxLength?: number; max?: bigint; refuse?: Refuse
   };
   const write = (held: { readonly digits: string }): string => {
     const refused = judge(held.digits);
-    if (refused !== undefined) throw refuse(refused);
+    if (refused !== undefined) throw writeRefuse(refused);
     return held.digits;
   };
-  return Object.freeze({ read, write });
+  return Object.freeze({ maxLength, read, write });
 }
 
-/** The format `flag`: `on` or `off`, whose every value is writable. */
-const FLAG_FORMAT = Object.freeze({
-  read: (text: string | Uint8Array, from = 0, to = text.length) => {
-    const part =
-      typeof text === 'string'
-        ? text.slice(from, to)
-        : new TextDecoder().decode(text.subarray(from, to));
-    if (part !== 'on' && part !== 'off') throw new ToyError({ kind: 'syntax', name: 'WORD' });
-    return part === 'on';
-  },
-  write: (held: boolean) => (held ? 'on' : 'off'),
-  isWritable: (_held: boolean) => true,
-});
+/**
+ * The format `flag`, `on` or `off`, whose every value is writable: plain functions of the
+ * library's, of no format object, as a library of plain functions has them.
+ */
+function parseFlag(text: string | Uint8Array, from = 0, to = text.length): boolean {
+  const part =
+    typeof text === 'string'
+      ? text.slice(from, to)
+      : new TextDecoder().decode(text.subarray(from, to));
+  if (part !== 'on' && part !== 'off') throw new ToyError({ kind: 'syntax', name: 'WORD' });
+  return part === 'on';
+}
+
+function writeFlag(held: boolean): string {
+  return held ? 'on' : 'off';
+}
+
+function isFlagWritable(_held: boolean): boolean {
+  return true;
+}
+
+/** The adapter's own format of the flag's plain functions, each called through `recorded`. */
+function flagFormat() {
+  return Object.freeze({
+    read: (text: string | Uint8Array, from?: number, to?: number) =>
+      recorded(parseFlag, text, from, to),
+    write: (held: boolean) => recorded(writeFlag, held),
+    isWritable: (held: boolean) => recorded(isFlagWritable, held),
+  });
+}
 
 /** The format `size`: how many octets there are, of octets alone. */
 const SIZE_FORMAT = Object.freeze({
@@ -424,7 +498,12 @@ const WORD_FORMAT = Object.freeze({
 function refusalOf(thrown: unknown): PortRefusal | undefined {
   if (!(thrown instanceof ToyError)) return undefined;
   const { kind, name } = thrown.refused;
-  return { kind, name, ...refusalFigures(thrown), caller: thrown.caller };
+  return {
+    kind,
+    name,
+    ...refusalFigures(thrown),
+    ...(thrown.caller === undefined ? {} : { caller: thrown.caller }),
+  };
 }
 
 function number(options: Options, name: string): number | undefined {
@@ -439,7 +518,7 @@ function tenthsOptions(options: Options = {}, caller = false): TenthsOptions {
     max: number(options, 'max'),
     stepTenths: number(options, 'step_tenths'),
     maxDigits: number(options, 'max_digits'),
-    ...(caller ? { readRefusal: CALLER, writeRefusal: CALLER } : {}),
+    ...(caller ? { readRefusal: CALLER, writeRefusal: CALLER_WRITE } : {}),
   };
   return Object.fromEntries(Object.entries(out).filter(([, held]) => held !== undefined));
 }
@@ -458,16 +537,17 @@ const TENTHS: FormatAdapter = {
     textConstraints: ['min_length'],
     twoUnitLengths: ['max_length'],
     writes: true,
+    writesValue: true,
   },
   factory: tenthsFormat.name,
   make: (options, caller) =>
-    tenthsFormat({ ...recorded(tenthsProfile), ...tenthsOptions(options, caller) }),
+    recorded(tenthsFormat, { ...recorded(tenthsProfile), ...tenthsOptions(options, caller) }),
   standard: { name: 'TENTHS', format: tenthsFormat() },
-  refusesOptions: (thrown) => thrown instanceof ToyOptionsError,
+  optionsRefusal: ToyOptionsError,
   violations: {
     name: tenthsOptionViolations.name,
     judges: ['max_length', 'min_length'],
-    refuses: (options) => tenthsOptionViolations(tenthsOptions(options)).length > 0,
+    refuses: (options) => recorded(tenthsOptionViolations, tenthsOptions(options)).length > 0,
   },
   reads: [
     { name: 'read', kind: 'raising' },
@@ -476,7 +556,7 @@ const TENTHS: FormatAdapter = {
     {
       name: 'why',
       kind: 'refusal',
-      refusal: (answer) => ({ ...(answer as Refused), caller: false }),
+      refusal: (answer) => ({ ...(answer as Refused) }),
     },
     {
       name: 'readAt',
@@ -485,6 +565,8 @@ const TENTHS: FormatAdapter = {
       end: (answer) => (answer as { end: number }).end,
     },
     { name: 'readWhole', kind: 'raising', ranged: false },
+    { name: 'readFrom', kind: 'raising', takes: 'from' },
+    { name: 'readTo', kind: 'raising', takes: 'to' },
     // A scan answers where it ended, an index into what it was given, as a case's end.
     {
       name: 'scan',
@@ -501,7 +583,7 @@ const TENTHS: FormatAdapter = {
       name: 'whyNotWritten',
       kind: 'refusal',
       args: (_fields, held) => [held],
-      refusal: (answer) => ({ ...(answer as Refused), caller: false }),
+      refusal: (answer) => ({ ...(answer as Refused) }),
     },
     {
       name: 'appendTo',
@@ -520,7 +602,7 @@ const TENTHS: FormatAdapter = {
           : [held, new Uint8Array(64), 0],
     },
   ],
-  writeText: { name: 'writeString', check: 'isWritableString' },
+  writeText: { name: 'writeString', check: 'isWritableString', ranged: true },
   judgement: {
     name: 'judge',
     args: (held) => [held],
@@ -533,6 +615,7 @@ const TENTHS: FormatAdapter = {
   valueFields: (held) => ({ n: (held as Tenths).n }),
   readAgain: (options) => ({ max_length: 64, ...options }),
   around: { before: '1\u{1F600}1', after: '0' },
+  heldLength: (format) => Reflect.get(format, 'maxLength') as number | undefined,
   sink: {
     make: (prefix) => ({ text: prefix }),
     text: (sink) => (sink as { text: string }).text,
@@ -547,16 +630,17 @@ const TAG: FormatAdapter = {
     constraints: ['min_length', 'max_length'],
     textConstraints: ['min_length', 'max_length'],
     writes: false,
+    writesValue: false,
     writesByText: true,
   },
   factory: tagFormat.name,
   make: (options = {}, caller) =>
-    tagFormat({
+    recorded(tagFormat, {
       ...(typeof options.min_length === 'number' ? { minLength: options.min_length } : {}),
       ...(typeof options.max_length === 'number' ? { maxLength: options.max_length } : {}),
-      ...(caller ? { refuse: CALLER } : {}),
+      ...(caller ? { refuse: CALLER, writeRefuse: CALLER_WRITE } : {}),
     }),
-  refusesOptions: () => false,
+  optionsRefusal: ToyOptionsError,
   readsOctets: false,
   reads: [
     { name: 'read', kind: 'raising' },
@@ -564,7 +648,8 @@ const TAG: FormatAdapter = {
   ],
   writes: [{ name: 'write', check: 'isWritable', args: (fields) => [fields] }],
   refusal: refusalOf,
-  around: { before: 'x', after: 'y' },
+  around: { before: '\u{1F600}x', after: 'y' },
+  heldLength: (format) => Reflect.get(format, 'maxLength') as number | undefined,
   also: [
     {
       listing: {
@@ -573,25 +658,27 @@ const TAG: FormatAdapter = {
         constraints: ['min_length', 'max_length'],
         textConstraints: ['min_length', 'max_length'],
         writes: false,
+        writesValue: false,
         writesByText: true,
       },
       factory: tagGrammar.name,
       callerRefusals: false,
       make: (options = {}, caller) => {
         if (caller) throw new TypeError('the grammar takes no caller refusal');
-        return tagGrammar({
+        return recorded(tagGrammar, {
           ...(typeof options.min_length === 'number' ? { minLength: options.min_length } : {}),
           ...(typeof options.max_length === 'number' ? { maxLength: options.max_length } : {}),
         });
       },
-      refusesOptions: () => false,
+      optionsRefusal: ToyOptionsError,
       readsOctets: false,
       reads: [
         { name: 'parseTag', kind: 'raising' },
         { name: 'isTag', kind: 'whether' },
       ],
       refusal: refusalOf,
-      around: { before: 'x', after: 'y' },
+      around: { before: '\u{1F600}x', after: 'y' },
+      heldLength: (format) => Reflect.get(format, 'maxLength') as number | undefined,
     },
   ],
 };
@@ -602,6 +689,7 @@ const WORD: FormatAdapter = {
     reasons: {},
     constraints: [],
     writes: false,
+    writesValue: false,
     answersWhether: true,
   },
   factory: 'WORD_FORMAT',
@@ -610,10 +698,10 @@ const WORD: FormatAdapter = {
     if (caller) throw new TypeError('WORD_FORMAT takes no caller refusal');
     return WORD_FORMAT;
   },
-  refusesOptions: () => false,
+  optionsRefusal: ToyOptionsError,
   reads: [{ name: 'isValid', kind: 'whether' }],
   refusal: refusalOf,
-  around: { before: 'y', after: 's' },
+  around: { before: '\u{1F600}y', after: 's' },
 };
 
 const WIDE: FormatAdapter = {
@@ -623,45 +711,67 @@ const WIDE: FormatAdapter = {
     constraints: ['max_length', 'max'],
     textConstraints: ['max_length'],
     writes: true,
+    writesValue: true,
   },
   factory: wideFormat.name,
   make: (options = {}, caller) =>
-    wideFormat({
+    recorded(wideFormat, {
       ...(typeof options.max_length === 'number' ? { maxLength: options.max_length } : {}),
       ...(typeof options.max === 'number' ? { max: BigInt(options.max) } : {}),
-      ...(caller ? { refuse: CALLER } : {}),
+      ...(caller ? { refuse: CALLER, writeRefuse: CALLER_WRITE } : {}),
     }),
-  refusesOptions: () => false,
+  optionsRefusal: ToyOptionsError,
   reads: [{ name: 'read', kind: 'raising' }],
   writes: [{ name: 'write', args: (_fields, held) => [held] }],
   refusal: refusalOf,
-  around: { before: '7', after: 'x' },
+  around: { before: '\u{1F600}7', after: 'x' },
+  // Octets about a range that are no UTF-8, so a read that decodes all it is given fails.
+  aroundOctets: { before: Uint8Array.of(0xff, 0x37), after: Uint8Array.of(0xc3) },
+  // The host's other form of octets, asked beside the array and its view.
+  octetForms: [{ name: 'a Buffer', make: (octets) => Buffer.from(octets) }],
+  heldLength: (format) => Reflect.get(format, 'maxLength') as number | undefined,
 };
 
 const FLAG: FormatAdapter = {
-  listing: { options: [], reasons: { WORD: false }, constraints: [], writes: true },
-  factory: 'FLAG_FORMAT',
+  listing: {
+    options: [],
+    reasons: { WORD: false },
+    constraints: [],
+    writes: true,
+    writesValue: true,
+  },
+  factory: 'flagFormat',
+  factoryExported: false,
   callerRefusals: false,
   make: (_options, caller) => {
-    if (caller) throw new TypeError('FLAG_FORMAT takes no caller refusal');
-    return FLAG_FORMAT;
+    if (caller) throw new TypeError('flagFormat takes no caller refusal');
+    return flagFormat();
   },
-  refusesOptions: () => false,
-  reads: [{ name: 'read', kind: 'raising' }],
-  writes: [{ name: 'write', check: 'isWritable', args: (_fields, held) => [held] }],
+  optionsRefusal: ToyOptionsError,
+  reads: [{ name: 'read', kind: 'raising', exported: 'parseFlag' }],
+  writes: [
+    {
+      name: 'write',
+      check: 'isWritable',
+      args: (_fields, held) => [held],
+      exported: 'writeFlag',
+    },
+  ],
+  // The check of a write calls the library's own check, through `recorded`.
+  moreRequired: (c) => (c.refused === undefined ? [isFlagWritable.name] : []),
   refusal: refusalOf,
-  around: { before: 'x', after: 'y' },
+  around: { before: '\u{1F600}x', after: 'y' },
 };
 
 const SIZE: FormatAdapter = {
-  listing: { options: [], reasons: {}, constraints: [], writes: false },
+  listing: { options: [], reasons: {}, constraints: [], writes: false, writesValue: false },
   factory: 'SIZE_FORMAT',
   callerRefusals: false,
   make: (_options, caller) => {
     if (caller) throw new TypeError('SIZE_FORMAT takes no caller refusal');
     return SIZE_FORMAT;
   },
-  refusesOptions: () => false,
+  optionsRefusal: ToyOptionsError,
   readsStrings: false,
   reads: [{ name: 'read', kind: 'raising' }],
   refusal: refusalOf,
@@ -730,6 +840,38 @@ A read again of \`tenths\` sets \`max_length\` to 64.
 | \`write_reasons\` | 6 |
 | \`count\` | 4 |
 | \`tagged\` | 7 |
+
+## The formats
+
+| Format | Reads |
+|---|---|
+| \`tenths\` | a count of tenths |
+| \`tag\` | a tag of letters |
+| \`word\` | a word, \`yes\` or \`no\` |
+| \`wide\` | a count of characters of any width |
+| \`flag\` | a flag, written alone |
+| \`size\` | a size, of no text |
+
+## The reasons
+
+| Reason | Of | What is wrong |
+|---|---|---|
+| \`DIGIT\` | \`tenths\`, \`wide\` | no digit where one belongs |
+| \`TRAILING\` | \`tenths\` | a character after the count |
+| \`EMPTY\` | \`tenths\`, \`tag\`, \`wide\` | no character |
+| \`RANGE\` | \`tenths\` | a count past a signed 32-bit integer |
+| \`LETTER\` | \`tag\` | a character that is no letter |
+| \`WORD\` | \`flag\` | a text that is no flag |
+
+## The options
+
+| Option | Of | Admits |
+|---|---|---|
+| \`max_length\`, \`min_length\` | \`tenths\`, \`tag\` | a text of that length |
+| \`max_length\` | \`wide\` | a text of that length |
+| \`max\` | \`tenths\`, \`wide\` | a count at most this |
+| \`step_tenths\` | \`tenths\` | a count a multiple of this many tenths |
+| \`max_digits\` | \`tenths\` | a count of at most this many digits |
 `;
 
 type Raw = Readonly<Record<string, Json>>;
@@ -847,12 +989,26 @@ const FAMILIES: Readonly<Record<string, readonly Json[]>> = {
   sizes: family('sizes', 'size', SIZES),
 };
 
-/** A directory of a hub's cases: `readme` and `families`, each a file of the suite. */
+/** The commit the toy hub's checkout states, as a fetch script writes it. */
+const TOY_PIN = '0123456789abcdef0123456789abcdef01234567';
+
+/** The toy hubs written, each removed when the file's tests end. */
+const ROOTS: string[] = [];
+afterAll(() => {
+  for (const root of ROOTS) rmSync(root, { recursive: true, force: true });
+});
+
+/**
+ * A directory of a hub's cases: `readme` and `families`, each a file of the suite, and the commit
+ * its checkout states.
+ */
 function hubOf(
   readme: string = README,
   families: Readonly<Record<string, readonly Json[]>> = FAMILIES,
 ): string {
   const root = mkdtempSync(join(tmpdir(), 'ltr8-toy-'));
+  ROOTS.push(root);
+  writeFileSync(join(root, 'PIN'), `${TOY_PIN}\n`);
   const directory = join(root, 'conformance', 'cases');
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, 'README.md'), readme);
@@ -889,7 +1045,7 @@ const ASKED: Readonly<Record<string, number>> = {
   isWritableString: 56,
   judge: 14,
   'read again': 8,
-  'read back': 16,
+  'read back': 14,
   'read(UTF-8)': 77,
   'read(a range of UTF-8)': 77,
   'read(a range of a string)': 89,
@@ -934,6 +1090,28 @@ const ASKED: Readonly<Record<string, number>> = {
   writeParts: 44,
   'writeParts again': 13,
   writeString: 56,
+  parseFlag: 15,
+  writeFlag: 2,
+  isFlagWritable: 2,
+  'isWritableString(a range of a string)': 56,
+  'read(a Buffer)': 16,
+  'readFrom(UTF-8)': 56,
+  'readFrom(a range of UTF-8)': 56,
+  'readFrom(a range of a string)': 56,
+  'readFrom(a range of octets)': 6,
+  'readFrom(a view of UTF-8)': 56,
+  'readFrom(a view of octets)': 6,
+  'readFrom(octets)': 6,
+  'readFrom(string)': 56,
+  'readTo(UTF-8)': 56,
+  'readTo(a range of UTF-8)': 56,
+  'readTo(a range of a string)': 56,
+  'readTo(a range of octets)': 6,
+  'readTo(a view of UTF-8)': 56,
+  'readTo(a view of octets)': 6,
+  'readTo(octets)': 6,
+  'readTo(string)': 56,
+  'writeString(a range of a string)': 56,
   tryWrite: 44,
   'tryWrite again': 13,
   whyNotWritten: 44,
@@ -966,7 +1144,9 @@ const PACKAGE = {
   tagGrammar,
   WORD_FORMAT,
   wideFormat,
-  FLAG_FORMAT,
+  parseFlag,
+  writeFlag,
+  isFlagWritable,
   SIZE_FORMAT,
   ToyError,
   ToyOptionsError,
@@ -978,13 +1158,15 @@ const ADAPTER: Adapter = {
     index: PACKAGE,
     setAside: {
       ToyError: "the class of the library's refusals, which the adapter's refusal reads",
-      ToyOptionsError: 'the class of options refused, which refusesOptions reads',
+      ToyOptionsError: 'the class of options refused, which optionsRefusal names',
     },
   },
   formats: { tenths: TENTHS, tag: TAG, word: WORD, wide: WIDE, flag: FLAG, size: SIZE },
   own: { tagged: (c: HubCase) => c.format === 'tag' },
   counts: COUNTS,
   limitBounds: (_format, limit) => (limit === 'RANGE' ? [LIMIT] : []),
+  pin: TOY_PIN,
+  refusalFields: { index: 'figure', count: 'figure', bound: 'figure', caller: 'name' },
 };
 
 describeHubSuite(ADAPTER);
@@ -1065,7 +1247,10 @@ describe('the proofs by plants, of a port that declares a capability', () => {
     const chosen = callerProofCase(opened(marking), marking, 'tenths');
     expect(chosen).toBeDefined();
     expect(chosen?.id).not.toBe(first?.id);
-    const listing: Adapter = { ...DECLARING, differences: { [first?.id ?? '']: 'the first' } };
+    const listing: Adapter = {
+      ...DECLARING,
+      differences: { [first?.id ?? '']: { why: 'the first', gives: [] } },
+    };
     expect(callerProofCase(opened(listing), listing, 'tenths')?.id).toBe(chosen?.id);
   });
 
@@ -1074,7 +1259,9 @@ describe('the proofs by plants, of a port that declares a capability', () => {
     const listing: Adapter = {
       ...DECLARING,
       declared: {},
-      differences: Object.fromEntries(octets.map((c) => [c.id, 'reads a string alone'])),
+      differences: Object.fromEntries(
+        octets.map((c) => [c.id, { why: 'reads a string alone', gives: [] }]),
+      ),
     };
     expect(baselineFaults(opened(listing), listing, 'tenths')).toEqual([]);
     expect(rangedReadProof(opened(listing), listing, 'tenths')).toEqual([]);
@@ -1115,19 +1302,21 @@ function plantedIn(
   member: string,
   planted: (
     original: (...args: unknown[]) => unknown,
-    caller: boolean,
+    caller: 'read' | 'write' | undefined,
   ) => (...args: unknown[]) => unknown,
 ): readonly string[] {
   const c = byId(id);
+  // A caller's refusal of the member is of a read or of a write, as the member is.
+  const side = ADAPTER.formats[c.format]?.reads.some((e) => e.name === member) ? 'read' : 'write';
   const adapter = plantedAdapter(ADAPTER, c.format, (made, caller) =>
-    withMember(made, member, (original) => planted(original, caller)),
+    withMember(made, member, (original) => planted(original, caller ? side : undefined)),
   );
   return judgeCase({ ...HUB, adapter }, c);
 }
 
 /** A member that refuses as `refused` says where the original does, or throws it always. */
 function throwing(refused: Refused, always = false) {
-  return (original: (...args: unknown[]) => unknown, caller: boolean) =>
+  return (original: (...args: unknown[]) => unknown, caller: 'read' | 'write' | undefined) =>
     (...args: unknown[]) => {
       if (always) throw new ToyError(refused, caller);
       const outcome = (() => {
@@ -1487,7 +1676,7 @@ describe('the reader of a made-up library', () => {
         try {
           return original(...args);
         } catch {
-          throw new ToyError(refused, true);
+          throw new ToyError(refused, 'read');
         }
       };
     expect(judgeCase(HUB, c)).toEqual([]);
@@ -1580,6 +1769,10 @@ describe("the reader's own faults", () => {
     // The functions the adapter calls through `recorded` are no entry point the reader drops.
     names.delete(tenthsProfile.name);
     names.delete(tenthsOf.name);
+    names.delete(isFlagWritable.name);
+    // The exports an entry calls are asked with the entry, and dropped with it.
+    names.delete(parseFlag.name);
+    names.delete(writeFlag.name);
     for (const name of names) {
       const planted: Hub = { ...HUB, plant: { drop: name } };
       const faulted = ALL.some((c) =>
@@ -1601,7 +1794,11 @@ describe("the reader's own faults", () => {
             ...TENTHS,
             value: (fields) => Object.freeze({ n: n(fields), tenths: n(fields) * 10 }),
             make: (options, caller) =>
-              tenthsFormat({ maxLength: 8, minLength: 0, ...tenthsOptions(options, caller) }),
+              recorded(tenthsFormat, {
+                maxLength: 8,
+                minLength: 0,
+                ...tenthsOptions(options, caller),
+              }),
           },
         },
       },
@@ -1718,7 +1915,7 @@ describe('the comparisons of a refusal, each proved by a plant of its own', () =
         ...(kind !== 'constraint' && index !== undefined ? { index } : {}),
         ...(kind !== 'syntax' && count !== undefined ? { count } : {}),
         ...(bound === undefined ? {} : { bound }),
-        caller: thrown.caller,
+        ...(thrown.caller === undefined ? {} : { caller: thrown.caller }),
       };
     };
     const blind: Adapter = {
@@ -2014,7 +2211,7 @@ describe('each answer of each kind of entry point, held to the case', () => {
       ...HUB,
       adapter: {
         ...ADAPTER,
-        formats: { ...ADAPTER.formats, tenths: { ...TENTHS, refusesOptions: () => false } },
+        formats: { ...ADAPTER.formats, tenths: { ...TENTHS, optionsRefusal: TypeError } },
       },
     };
     expect(judgeCase(otherError, c).join('\n')).toContain('threw');
@@ -2247,7 +2444,10 @@ describe('a case failing and not listed', () => {
 
 describe('a case listed as a difference', () => {
   it('fails the run where it holds, and is counted where it differs', () => {
-    const listed: Adapter = { ...ADAPTER, differences: { 'tenths-reads.1': 'the issue' } };
+    const listed: Adapter = {
+      ...ADAPTER,
+      differences: { 'tenths-reads.1': { why: 'the issue', gives: [] } },
+    };
     const hub = opened(listed);
     const file = hub.suite.files.find((f) => f.cases.some((c) => c.id === 'tenths-reads.1'));
     expect(file).toBeDefined();
@@ -2266,10 +2466,46 @@ describe('a case listed as a difference', () => {
       ),
     };
     const other = opened(differing);
-    const again = newRun();
     const otherFile = other.suite.files.find((f) => f.name === file.name) ?? file;
-    judgeFile(other, otherFile, judgedCases(other, otherFile, again), again);
-    expect(again.differing).toBe(1);
+    const c = otherFile.cases.find((one) => one.id === 'tenths-reads.1');
+    expect(c).toBeDefined();
+    if (c === undefined) return;
+    // The difference states its answer: the lines the reader finds, each as it states them.
+    const gives = judgeCase(other, c);
+    expect(gives.length).toBeGreaterThan(0);
+    const stating = (said: readonly string[]): Run => {
+      const adapter = {
+        ...differing,
+        differences: { 'tenths-reads.1': { why: 'the issue', gives: said } },
+      };
+      const hub = opened(adapter);
+      const run = newRun();
+      const one = hub.suite.files.find((f) => f.name === file.name) ?? file;
+      judgeFile(hub, one, judgedCases(hub, one, run), run);
+      return run;
+    };
+    // The plant fails the file's other cases too, which are no difference.
+    const stated = stating(gives);
+    expect(stated.differing).toBe(1);
+    // A difference of another answer, or of a line more or less, fails the case.
+    for (const other of [
+      [],
+      [...gives, 'another line'],
+      gives.map((line, at) => (at === 0 ? `${line}.` : line)),
+    ]) {
+      const run = stating(other);
+      expect([run.differing, run.failed]).toEqual([0, stated.failed + 1]);
+    }
+  });
+
+  it('is never an abnormal end, and states why', () => {
+    const listed = { why: 'the issue', gives: ['a line'] };
+    expect(differenceFault(listed, ['a line'], false)).toBeUndefined();
+    expect(differenceFault(listed, ['a line'], true)).toContain('never a difference');
+    expect(differenceFault({ why: ' ', gives: ['a line'] }, ['a line'], false)).toContain(
+      'for no reason',
+    );
+    expect(differenceFault(listed, [], false)).toContain('holds');
   });
 });
 
@@ -2304,7 +2540,7 @@ describe('the proofs, of a format the adapter has not and a baseline that fails'
           ...ADAPTER,
           exports: { ...ADAPTER.exports, setAside: { ...ADAPTER.exports.setAside, ToyError: ' ' } },
         },
-        new Set(['tenthsOf', 'tenthsProfile']),
+        new Set(['tenthsOf', 'tenthsProfile', 'isFlagWritable']),
       ),
     ).toEqual(['ToyError is set aside for no reason']);
   });
@@ -2501,10 +2737,10 @@ describe("a hub's README, read inside the entry point every test opens a hub by"
   it('refuses a heading given twice, of a section it reads or of one it does not', () => {
     const other = '\n## The capabilities\n\n| Capability | Cases |\n|---|---:|\n| `octets` | 9 |\n';
     expect(faultsOf(README + other)).toEqual(['its heading The capabilities is given 2 times']);
-    expect(faultsOf(`${README}\n## The reasons\n\nOne.\n\n## The reasons\n\nTwo.\n`)).toEqual([
-      'its heading The reasons is given 2 times',
+    expect(faultsOf(`${README}\n## The notes\n\nOne.\n\n## The notes\n\nTwo.\n`)).toEqual([
+      'its heading The notes is given 2 times',
     ]);
-    expect(faultsOf(`${README}\n## The reasons\n\nOne.\n`)).toEqual([]);
+    expect(faultsOf(`${README}\n## The notes\n\nOne.\n`)).toEqual([]);
   });
 
   it('reads a figure with a unit as the hub reads it, and refuses one it refuses', () => {
@@ -2574,7 +2810,7 @@ describe("the suite's line", () => {
     for (const file of HUB.suite.files)
       judgeFile(declared, file, judgedCases(declared, file, run), run);
     expect(reportLine(declared, run, 0)).toBe(
-      `ltr8-toy's suite at ${CASES}: 7 files, 51 cases run, 51 passed, 0 failed, 0 listed as ` +
+      `ltr8-toy's suite at ${CASES}, at ${TOY_PIN}: 7 files, 51 cases run, 51 passed, 0 failed, 0 listed as ` +
         'differences, 7 skipped (tagged 7), 0 faults, declaring of an answer count, taking no ' +
         "caller's refusal flag, size, tag (tagGrammar), word",
     );
@@ -2608,5 +2844,684 @@ describe("the suite's line", () => {
     expect(endFaults(declared, run)).toContain(
       'the declared octets_none marks no case of the suite',
     );
+  });
+});
+
+// ── the round of 2026-12-28: each comparison shown by a plant ───────────────────────────────
+
+/** The faults of the toy suite's file `bad`, holding `raw` alone. */
+function caseFaults(raw: Readonly<Record<string, Json>>): string {
+  const root = hubOf(README, { ...FAMILIES, bad: [{ id: 'bad.1', ...raw }] });
+  const file = opened(ADAPTER, join(root, 'conformance', 'cases')).suite.files.find(
+    (f) => f.name === 'bad.json',
+  );
+  return (file?.faults ?? []).map((f) => f.fault).join('\n');
+}
+
+/** The toy's hub with `tenths` replaced by `format`. */
+function withTenths(format: Partial<FormatAdapter>, hub: Hub = HUB): Hub {
+  const adapter = { ...ADAPTER, formats: { ...ADAPTER.formats, tenths: { ...TENTHS, ...format } } };
+  return { ...hub, adapter };
+}
+
+/** A member whose refusal is the one its original throws, with `more` own fields set. */
+function refusingWith(more: (args: readonly unknown[], thrown: ToyError) => object) {
+  return (original: (...args: unknown[]) => unknown) =>
+    (...args: unknown[]) => {
+      try {
+        return original(...args);
+      } catch (thrown) {
+        if (!(thrown instanceof ToyError)) throw thrown;
+        const planted = new ToyError(thrown.refused, thrown.caller);
+        throw Object.assign(planted, more(args, thrown));
+      }
+    };
+}
+
+describe('a value no write is asked of', () => {
+  it('fails its case, unless the adapter names the host limit that holds it, which is noted', () => {
+    const writes = (TENTHS.writes ?? []).map((entry) => ({ ...entry, args: () => undefined }));
+    // The value is still made, by the adapter's own function, and no format is asked of it.
+    const moreRequired = () => [tenthsOf.name];
+    const c = byId('tenths-writes.1');
+    expect(judgeCase(withTenths({ writes, moreRequired }), c).join('\n')).toContain(
+      'no write of tenthsFormat is asked of the value',
+    );
+    const held = withTenths({
+      writes,
+      moreRequired,
+      unwritten: () => 'the host holds no count of tenths',
+    });
+    expect(judgeCase(held, c)).toEqual([]);
+  });
+});
+
+describe("a case's text and value, held to its format", () => {
+  it('faults octets that are UTF-8, a value of a format that writes none, and a format of no text', () => {
+    expect(caseFaults({ format: 'size', octets: '616263', accepted: 3 })).toContain(
+      'its octets are well-formed UTF-8',
+    );
+    expect(caseFaults({ format: 'tag', value: 'abc', written: 'abc' })).toContain(
+      'holds a value, and tag writes no value',
+    );
+  });
+});
+
+describe('a refusal of the library, which holds nothing of the input', () => {
+  it('fails a cause, a field the adapter lists not, and a figure that is none', () => {
+    const cause = plantedIn(
+      'tenths-reads.7',
+      'read',
+      refusingWith(() => ({ cause: 'x' })),
+    );
+    expect(cause.join('\n')).toContain('holds a cause');
+    const text = plantedIn(
+      'tenths-reads.7',
+      'read',
+      refusingWith((args) => ({ text: args[0] })),
+    );
+    expect(text.join('\n')).toContain(
+      'holds the field text, which the adapter lists for no refusal',
+    );
+    const bound = plantedIn(
+      'tenths-reads.7',
+      'read',
+      refusingWith(() => ({ bound: 'x' })),
+    );
+    expect(bound.join('\n')).toContain('holds bound of string, which is no figure');
+  });
+
+  it('fails a message of a character of the text beyond ASCII, of the whole text, or that the text moves', () => {
+    const message = (words: (text: string) => string) =>
+      refusingWith((args) => ({ message: words(typeof args[0] === 'string' ? args[0] : '') }));
+    expect(
+      plantedIn(
+        'tenths-reads.8',
+        'read',
+        message((text) => `refused ${text.slice(-2)}`),
+      ).join('\n'),
+    ).toContain('holds a character of the text outside printable ASCII');
+    expect(
+      plantedIn(
+        'tenths-reads.14',
+        'read',
+        message((text) => `refused ${text}`),
+      ).join('\n'),
+    ).toContain('holds the whole text');
+    expect(
+      plantedIn(
+        'tenths-reads.21',
+        'read',
+        message((text) => `refused near ${text.slice(-1)}`),
+      ).join('\n'),
+    ).toContain('changes with the text where the refusal does not');
+    // A message of fixed words passes.
+    expect(
+      plantedIn(
+        'tenths-reads.21',
+        'read',
+        message(() => 'refused'),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("a refusal's bound and what a caller's refusal was handed", () => {
+  it('fails a limit refusal of no bound, and a write refused by a read refusal of the caller', () => {
+    expect(
+      plantedIn(
+        'tenths-reads.21',
+        'read',
+        throwing({ kind: 'limit', name: 'RANGE', index: 0 }),
+      ).join('\n'),
+    ).toContain('no bound');
+    const asRead =
+      (original: (...args: unknown[]) => unknown, caller: 'read' | 'write' | undefined) =>
+      (...args: unknown[]) => {
+        try {
+          return original(...args);
+        } catch (thrown) {
+          if (!(thrown instanceof ToyError) || caller === undefined) throw thrown;
+          throw new ToyError(thrown.refused, 'read');
+        }
+      };
+    expect(plantedIn('tenths-writes.2', 'write', asRead).join('\n')).toContain(
+      "the reader's caller refusal of a read, and not of a write",
+    );
+  });
+
+  it('fails a caller refusal handed another range', () => {
+    const refusal = (thrown: unknown): PortRefusal | undefined => {
+      const port = TENTHS.refusal(thrown);
+      return port?.caller === undefined ? port : { ...port, handed: { from: 99 } };
+    };
+    expect(judgeCase(withTenths({ refusal }), byId('tenths-reads.7')).join('\n')).toContain(
+      'the caller refusal was handed another from',
+    );
+  });
+});
+
+describe('the package asked through recorded', () => {
+  it("fails a format made, or options judged, without the package's function", () => {
+    const make: FormatAdapter['make'] = (options, caller) =>
+      tenthsFormat({ ...tenthsProfile(), ...tenthsOptions(options, caller) });
+    expect(judgeCase(withTenths({ make }), byId('tenths-reads.1')).join('\n')).toContain(
+      'without calling it through recorded',
+    );
+    const violations = {
+      name: tenthsOptionViolations.name,
+      refuses: (options: Options | undefined) =>
+        tenthsOptionViolations(tenthsOptions(options)).length > 0,
+    };
+    expect(judgeCase(withTenths({ violations }), byId('tenths-reads.10')).join('\n')).toContain(
+      "is not what the adapter's judgement of options called",
+    );
+    const standard = { name: 'TENTHS', format: tenthsFormat() };
+    const adapter = withTenths({ standard }).adapter;
+    expect(exportFaults(adapter, new Set())).toContain(
+      "TENTHS is not the package's export of that name",
+    );
+  });
+
+  it('fails an entry that names an export its member does not call, and calls a member as itself', () => {
+    const reads = TENTHS.reads.map((e) => (e.name === 'read' ? { ...e, exported: 'tenthsOf' } : e));
+    expect(judgeCase(withTenths({ reads }), byId('tenths-reads.1')).join('\n')).toContain(
+      'called no tenthsOf of the package through recorded',
+    );
+    const object = {
+      n: 2,
+      add(this: { n: number }, more: number) {
+        return this.n + more;
+      },
+    };
+    expect(recordedMember(object, 'add', 3)).toBe(5);
+  });
+});
+
+describe("the proofs of the round's plants", () => {
+  it('fail a member answering of the right verdict and wrongly', () => {
+    const kinds = new Set<string>();
+    const planted = plantedAdapter(ADAPTER, 'tenths', (made) =>
+      withMember(made, 'read', sameVerdictMember(kinds)),
+    );
+    expect(failingCases(HUB, planted, 'tenths').length).toBe(1);
+    expect(kinds.has('value')).toBe(true);
+  });
+
+  it('fail a refusal of options of another class, and hold the length a format holds', () => {
+    expect(optionsRefusalProof(HUB, ADAPTER, 'tenths')).toEqual([]);
+    const loose = withTenths({ optionsRefusal: RangeError });
+    expect(optionsRefusalProof(loose, loose.adapter, 'tenths')).not.toEqual([]);
+    expect(
+      exportFaults(withTenths({ optionsRefusal: Error }).adapter, new Set()).join('\n'),
+    ).toContain('which any throw is');
+    expect(lengthFaults(HUB, ADAPTER, 'tenths')).toEqual([]);
+    const wrong = withTenths({ heldLength: () => 7 });
+    expect(lengthFaults(wrong, wrong.adapter, 'tenths')).not.toEqual([]);
+    const { heldLength: _held, ...none } = TENTHS;
+    expect(memberFaults(none)).toContain(
+      'tenthsFormat has the data member maxLength, which is neither read nor unasked',
+    );
+  });
+
+  it('fail a range of no character beyond U+FFFF before it, and an unasked member asked of too few', () => {
+    expect(adapterFaults(withTenths({ around: { before: 'x', after: 'y' } }).adapter)).toContain(
+      "tenths's around.before holds no character beyond U+FFFF",
+    );
+    const unasked = { isValid: { why: 'asked as read', format: 'tenths', entry: 'read' } };
+    const adapter = withTenths({ unasked }).adapter;
+    const run = newRun();
+    run.ofFormat.set('tenths', {
+      texts: 3,
+      values: 0,
+      readTexts: new Map([['read', 2]]),
+      wroteValues: new Map(),
+    });
+    expect(unaskedEntryFaults(adapter, run)).toEqual([
+      "tenths's isValid is asked by read of tenths, which is asked of 2 of its 3 cases",
+    ]);
+    run.ofFormat.set('tenths', {
+      texts: 3,
+      values: 0,
+      readTexts: new Map([['read', 3]]),
+      wroteValues: new Map(),
+    });
+    expect(unaskedEntryFaults(adapter, run)).toEqual([]);
+  });
+
+  it('fail what `more` finds, and the self-checks fire where a comparison is skipped', () => {
+    expect(judgeCase(withTenths({ more: () => ['planted'] }), byId('tenths-reads.1'))).toContain(
+      'planted',
+    );
+    const counted = judgeCase({ ...HUB, plant: { skip: 'count' } }, byId('tenths-reads.9'));
+    expect(counted).toContain('fault of the judge: it compared no count');
+    const unwritten = judgeCase(
+      { ...HUB, plant: { skip: 'write again' } },
+      byId('tenths-reads.16'),
+    );
+    expect(unwritten).toContain(
+      'fault of the judge: it wrote nothing again of a text refused for max',
+    );
+  });
+
+  it('fail a value read back wrongly', () => {
+    const back = plantedIn(
+      'tenths-reads.2',
+      'read',
+      (original) =>
+        (...args) =>
+          args[0] === '7' ? Object.freeze({ n: 9, tenths: 90 }) : original(...args),
+    );
+    expect(back).not.toEqual([]);
+  });
+});
+
+describe('the README of the hub, and the commit of its checkout', () => {
+  const faultsOf = (readme: string) => {
+    const hub = openHub(ADAPTER, join(hubOf(readme), 'conformance', 'cases'));
+    return 'faults' in hub ? hub.faults.map((f) => f.fault) : [];
+  };
+
+  it('fails a row of the reasons or the options removed, and a name the adapter lacks', () => {
+    expect(faultsOf(README)).toEqual([]);
+    const reason = README.replace(/^\| `LETTER` \|.*\n/mu, '');
+    expect(faultsOf(reason)).toContain(
+      'the adapter lists the reason LETTER, which no table of the README states',
+    );
+    const option = README.replace(/^\| `max` \| `tenths`, `wide` \|.*\n/mu, '');
+    expect(faultsOf(option).join('\n')).toContain('max of tenths, which no row gives it');
+    const more = README.replace('| `WORD` | `flag` |', '| `WORD` | `flag`, `tag` |');
+    expect(faultsOf(more)).toContain(
+      'its tables give tag the reason WORD, which its listing lacks',
+    );
+    expect(
+      faultsOf(README.replace('| `size` | a size', '| `sizes` | a size')).join('\n'),
+    ).toContain('its tables state the format sizes');
+    // A cell of all the formats states its figure, held to the formats tabled.
+    const all = README.replace('| `max` | `tenths`, `wide` |', '| `max` | all five |');
+    expect(faultsOf(all)).toContain('its row of max gives it to all 5, and it tables 6 formats');
+    // A name a table states with no column of formats is held to no format's rows.
+    const loose = `${option}\n## The notes\n\n| Option | Admits |\n|---|---|\n| \`max\` | a count |\n`;
+    expect(faultsOf(loose)).toEqual([]);
+  });
+
+  it("holds a limit's bound to the README, and reads each form of one", () => {
+    const moved = hubOf(README.replace('| 2^31 - 1 |', '| 2^31 |'));
+    const hub = opened(ADAPTER, join(moved, 'conformance', 'cases'));
+    expect(judgeCase(hub, byId('tenths-reads.21')).join('\n')).toContain('the bound 2147483647');
+    expect(faultsOf(README.replace('| 2^31 - 1 |', '| many |'))).toContain(
+      'its limit RANGE has the bound many, which is no figure this reader reads',
+    );
+    expect(boundOf('-6,176 to 6,144')).toEqual({ low: -6176n, high: 6144n });
+    expect(boundOf('nine digits')).toEqual({ low: 9n, high: 9n });
+    expect(boundOf('-2^63 to 2^63 - 1')).toEqual({ low: -(2n ** 63n), high: 2n ** 63n - 1n });
+    expect(boundOf('256 code points')).toEqual({ low: 256n, high: 256n });
+  });
+
+  it('places a name stated in prose alone, and holds the checkout to the pin', () => {
+    const prose = README.replace(/^\| `max` \| `tenths`, `wide` \|.*\n/mu, '').replace(
+      '## The options\n',
+      '## The options\n\nA count may be bounded by `max`.\n',
+    );
+    const placed = {
+      ...ADAPTER,
+      untabled: { 'option max': 'The options', 'constraint max': 'The options' },
+    };
+    const hub = openHub(placed, join(hubOf(prose), 'conformance', 'cases'));
+    expect('faults' in hub ? hub.faults.map((f) => f.fault) : []).toEqual([]);
+    const wrong = {
+      ...ADAPTER,
+      untabled: { 'option max': 'The capabilities', 'constraint max': 'The options' },
+    };
+    const other = openHub(wrong, join(hubOf(prose), 'conformance', 'cases'));
+    expect('faults' in other ? other.faults.map((f) => f.fault).join('\n') : '').toContain(
+      'which names it not',
+    );
+    expect(checkoutPin(HUB)).toBe(TOY_PIN);
+    expect(pinFaults(HUB)).toEqual([]);
+    expect(pinFaults({ ...HUB, adapter: { ...ADAPTER, pin: 'f'.repeat(40) } })).toEqual([
+      `the checkout is at ${TOY_PIN}, and the adapter's figures are of ${'f'.repeat(40)}`,
+    ]);
+    expect(adapterNotes(HUB).join('\n')).toContain('the export ToyError is set aside');
+  });
+});
+
+describe('the forms of a text a port asks for', () => {
+  const wideHub = (format: Partial<FormatAdapter>): Hub => ({
+    ...HUB,
+    adapter: { ...ADAPTER, formats: { ...ADAPTER.formats, wide: { ...WIDE, ...format } } },
+  });
+  const wides = () => ALL.filter((c) => c.format === 'wide');
+  const failed = (hub: Hub) => wides().filter((c) => judgeCase(hub, c).length > 0).length;
+  const decodingAll = plantedAdapter(ADAPTER, 'wide', (made) =>
+    withMember(made, 'read', (original) => (...args) => {
+      const text = args[0];
+      if (text instanceof Uint8Array) new TextDecoder('utf-8', { fatal: true }).decode(text);
+      return original(...args);
+    }),
+  );
+
+  it('asks a range of the octets about it the adapter gives, and of no case it admits not', () => {
+    const planted = { ...HUB, adapter: decodingAll };
+    expect(failed(planted)).toBeGreaterThan(0);
+    // Each side is the adapter's: a read that decodes the octets before the range, or after it.
+    const side = (of: (text: Uint8Array, from: number, to: number) => Uint8Array) =>
+      plantedAdapter(ADAPTER, 'wide', (made) =>
+        withMember(made, 'read', (original) => (...args) => {
+          const [text, from, to] = args;
+          if (text instanceof Uint8Array && typeof from === 'number' && typeof to === 'number') {
+            new TextDecoder('utf-8', { fatal: true }).decode(of(text, from, to));
+          }
+          return original(...args);
+        }),
+      );
+    expect(failed({ ...HUB, adapter: side((t, from) => t.subarray(0, from)) })).toBeGreaterThan(0);
+    expect(failed({ ...HUB, adapter: side((t, _from, to) => t.subarray(to)) })).toBeGreaterThan(0);
+    const { aroundOctets: _octets, ...plain } = WIDE;
+    const unplanted = plantedAdapter(
+      { ...ADAPTER, formats: { ...ADAPTER.formats, wide: plain } },
+      'wide',
+      (made) =>
+        withMember(made, 'read', (original) => (...args) => {
+          const text = args[0];
+          if (text instanceof Uint8Array) new TextDecoder('utf-8', { fatal: true }).decode(text);
+          return original(...args);
+        }),
+    );
+    expect(failed({ ...HUB, adapter: unplanted })).toBe(0);
+    const none = wideHub({ rangedCase: () => false });
+    expect(rangedReadProof(none, none.adapter, 'wide')).toEqual([
+      'read to its start, of a string',
+      'read to its end, of a string',
+      'read to its start, of octets',
+      'read to its end, of octets',
+    ]);
+    expect(rangedReadProof(HUB, ADAPTER, 'wide')).toEqual([]);
+  });
+
+  it("asks each of the host's other forms of octets, by its name", () => {
+    const planted = plantedAdapter(ADAPTER, 'wide', (made) =>
+      withMember(made, 'read', (original) => (...args) => {
+        if (Buffer.isBuffer(args[0])) throw new TypeError('no Buffer');
+        return original(...args);
+      }),
+    );
+    const lines = wides().flatMap((c) => judgeCase({ ...HUB, adapter: planted }, c));
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.every((line) => line.includes('(a Buffer)'))).toBe(true);
+  });
+
+  it('plants a read that takes one end at that end alone, and a ranged write of a text', () => {
+    expect(rangedReadProof(HUB, ADAPTER, 'tenths')).toEqual([]);
+    const notes = adapterNotes(HUB);
+    expect(notes).toContain('tenths: readFrom takes from alone, and no to is planted');
+    expect(notes).toContain('tenths: readTo takes to alone, and no from is planted');
+    const fromStart = plantedIn(
+      'tenths-reads.7',
+      'writeString',
+      (original) =>
+        (...args) =>
+          original(args[0], 0, args[2]),
+    );
+    expect(fromStart.join('\n')).toContain('writeString(a range of a string)');
+    const toEnd = plantedIn(
+      'tenths-reads.1',
+      'writeString',
+      (original) =>
+        (...args) =>
+          original(args[0], args[1]),
+    );
+    expect(toEnd.join('\n')).toContain('writeString(a range of a string)');
+  });
+
+  it("holds a factory to the package's exports, unless the format is the adapter's own", () => {
+    const own = withTenths({ factory: 'ownTenths' }).adapter;
+    expect(exportFaults(own, new Set())).toContain(
+      'the reader asks ownTenths, which is no export of the package',
+    );
+    const unexported = withTenths({ factory: 'ownTenths', factoryExported: false }).adapter;
+    expect(exportFaults(unexported, new Set()).join('\n')).not.toContain('ownTenths');
+  });
+});
+
+describe('the faults of a README row and of a member, each by a plant of its own', () => {
+  it('fault a bound of a run of digits of two reasons, and an entry of no member', () => {
+    const hub = openHub(
+      ADAPTER,
+      join(
+        hubOf(
+          README.replace(
+            '| `max_digits` | `tenths` | `DIGIT` |',
+            '| `max_digits` | `tenths` | `DIGIT`, `EMPTY` |',
+          ),
+        ),
+        'conformance',
+        'cases',
+      ),
+    );
+    expect('faults' in hub ? hub.faults.map((f) => f.fault) : []).toContain(
+      'its bound of a run of digits max_digits names no one reason',
+    );
+    const reads = [...TENTHS.reads, { name: 'nothing', kind: 'raising' as const }];
+    expect(memberFaults({ ...TENTHS, reads })).toContain(
+      'tenthsFormat has no member nothing, which an entry asks',
+    );
+  });
+});
+
+describe('the round mutants, each turned into a test', () => {
+  /** The toy's hub with the format `name` changed by `format`. */
+  const withFormat = (name: string, format: Partial<FormatAdapter>): Hub => {
+    const base = ADAPTER.formats[name];
+    if (base === undefined) throw new Error(`no format ${name}`);
+    return {
+      ...HUB,
+      adapter: { ...ADAPTER, formats: { ...ADAPTER.formats, [name]: { ...base, ...format } } },
+    };
+  };
+
+  it("reads a limit's bound of each form, and no other", () => {
+    expect(boundOf('1.5')).toBeUndefined();
+    expect(boundOf('many')).toBeUndefined();
+    expect(boundOf('1 to 2 to 3')).toBeUndefined();
+    expect(boundOf('1 to x.5')).toBeUndefined();
+    expect(boundOf('9 to 1')).toBeUndefined();
+    expect(boundOf('2^8 - 1')).toEqual({ low: 255n, high: 255n });
+  });
+
+  it('faults a name placed that the listing lacks, and one a table states', () => {
+    const faults = (untabled: Readonly<Record<string, string>>) => {
+      const hub = openHub({ ...ADAPTER, untabled }, CASES);
+      return 'faults' in hub ? hub.faults.map((f) => f.fault) : [];
+    };
+    expect(faults({ 'option nope': 'The options' })).toContain(
+      'the adapter places option nope under The options, and its listing has no such name',
+    );
+    expect(faults({ 'option max': 'The options' })).toContain(
+      'the adapter places option max under The options, and a table of the README states it',
+    );
+  });
+
+  it("notes a member called by its name, and a format's export held by identity", () => {
+    const grammar = tagGrammar();
+    const more = () => {
+      recordedMember(grammar, 'isTag', 'abc');
+      return [];
+    };
+    const c = byId('tags.1');
+    expect(judgeCase(withFormat('tag', { more }), c)).toContain(
+      "fault of the judge: it asked isTag, which the case's shape does not ask",
+    );
+    expect(judgeCase(withFormat('tag', { more, moreRequired: () => ['isTag'] }), c)).toEqual([]);
+    const copied = withFormat('size', { make: () => ({ ...SIZE_FORMAT }) });
+    expect(judgeCase(copied, byId('sizes.1'))).toContain(
+      "the adapter's format of SIZE_FORMAT is not the package's export of that name",
+    );
+  });
+
+  it('holds what the write of a text refuses with, and a case of octets of a format of none', () => {
+    const leaking = plantedIn('tenths-reads.8', 'writeString', (original) => (...args) => {
+      try {
+        return original(...args);
+      } catch (thrown) {
+        if (thrown instanceof ToyError) thrown.message = `refused ${String(args[0])}`;
+        throw thrown;
+      }
+    });
+    expect(
+      leaking.some(
+        (line) => line.includes('writeString') && line.includes('outside printable ASCII'),
+      ),
+    ).toBe(true);
+    const stringsAlone = withTenths({ readsOctets: false });
+    expect(judgeCase(stringsAlone, byId('tenths-reads.24'))).toContain(
+      'tenthsFormat reads no octets, and the case is of octets',
+    );
+  });
+
+  it('faults each unasked member whose entry is of no format, no entry, or no case', () => {
+    const run = newRun();
+    const with_ = (why: { why: string; format: string; entry: string }) =>
+      unaskedEntryFaults(
+        {
+          ...ADAPTER,
+          formats: { ...ADAPTER.formats, tenths: { ...TENTHS, unasked: { isValid: why } } },
+        },
+        run,
+      );
+    expect(with_({ why: 'a', format: 'nope', entry: 'read' })).toEqual([
+      "tenths's isValid is asked by read of nope, no format",
+    ]);
+    expect(with_({ why: 'a', format: 'tenths', entry: 'nope' })).toEqual([
+      "tenths's isValid is asked by nope, no entry of tenths",
+    ]);
+    expect(with_({ why: 'a', format: 'tenths', entry: 'read' })).toEqual([
+      "tenths's isValid is asked by read of tenths, of no case",
+    ]);
+  });
+
+  it('names what the reader does not ask, line by line', () => {
+    expect(adapterNotes(HUB)).toEqual([
+      'tenths: no value is read again for its constraints on the text, min_length',
+      'tenths: readFrom takes from alone, and no to is planted',
+      'tenths: readTo takes to alone, and no from is planted',
+      'tag: reads no octets',
+      'tag: no value is read again for its constraints on the text, min_length, max_length',
+      "tag (tagGrammar): takes no caller's refusal",
+      'tag (tagGrammar): reads no octets',
+      'tag (tagGrammar): no value is read again for its constraints on the text, min_length, max_length',
+      "word: takes no caller's refusal",
+      'wide: no value is read again for its constraints on the text, max_length',
+      "flag: takes no caller's refusal",
+      "size: takes no caller's refusal",
+      'size: reads no strings',
+      "the export ToyError is set aside: the class of the library's refusals, which the adapter's refusal reads",
+      'the export ToyOptionsError is set aside: the class of options refused, which optionsRefusal names',
+      "the limit RANGE of tenths states one end, 2147483647: a negative case of it is held to the adapter's figure",
+    ]);
+    const more = withTenths({
+      unasked: { isValid: 'a reason', why: { why: 'the same', format: 'tenths', entry: 'read' } },
+      unwritten: () => undefined,
+    });
+    const notes = adapterNotes({
+      ...more,
+      adapter: { ...more.adapter, untabled: { 'option max': 'The options' } },
+    });
+    expect(notes).toEqual(
+      expect.arrayContaining([
+        'tenths: isValid is unasked: a reason',
+        "tenths: why is unasked, asked by tenths's read: the same",
+        'tenths: writes some values not, each counted',
+        'the option max is named in prose alone, under The options',
+      ]),
+    );
+  });
+
+  it('fails a read of the right verdict and a wrong value that no comparison sees', () => {
+    const reads = TENTHS.reads.map((e) =>
+      e.name === 'tryRead' ? { ...e, answer: () => ({ n: 0 }), expected: () => ({ n: 0 }) } : e,
+    );
+    const blind = withTenths({ reads });
+    expect(entryPointProof(blind, blind.adapter, 'tenths')).toContain(
+      'tryRead, answering of the right verdict and wrongly',
+    );
+  });
+
+  it("fails a refusal of options that is the library's refusal of a text", () => {
+    const make: FormatAdapter['make'] = (options, caller) => {
+      try {
+        return TENTHS.make(options, caller);
+      } catch (thrown) {
+        if (thrown instanceof ToyOptionsError)
+          throw new ToyError({ kind: 'syntax', name: 'EMPTY' });
+        throw thrown;
+      }
+    };
+    const loose = withTenths({ make, optionsRefusal: ToyError });
+    const c = ALL.find((o) => o.format === 'tenths' && o.refused?.options === true);
+    expect(optionsRefusalProof(loose, loose.adapter, 'tenths')).toEqual([
+      `the library's refusal of a text, of ${c?.id ?? ''}`,
+    ]);
+  });
+
+  it('names each length a format holds wrongly, and a format that cannot be made at the ceiling', () => {
+    const wrong = withTenths({ heldLength: () => 7 });
+    expect(lengthFaults(wrong, wrong.adapter, 'tenths')).toEqual([
+      "tenths's standard format holds max_length 7, not 8",
+      'tenths made at its ceiling holds max_length 7, not 64',
+    ]);
+    const make: FormatAdapter['make'] = (options, caller) => {
+      if (options?.max_length === 64) throw new RangeError('no ceiling');
+      return TENTHS.make(options, caller);
+    };
+    const low = withTenths({ make });
+    expect(lengthFaults(low, low.adapter, 'tenths')).toEqual([
+      'tenths made at its ceiling threw RangeError: no ceiling',
+    ]);
+  });
+});
+
+describe("the survivors of the round's mutants, each made a test", () => {
+  it('holds a write again not asked of a value no write is asked of, and a format made for options refused', () => {
+    const writes = (TENTHS.writes ?? []).map((entry) => ({ ...entry, args: () => undefined }));
+    const held = withTenths({
+      writes,
+      moreRequired: () => [tenthsProfile.name],
+      unwritten: () => 'the host holds no count of tenths',
+    });
+    expect(judgeCase(held, byId('tenths-reads.16'))).toEqual([]);
+    const c = ALL.find((o) => o.format === 'tenths' && o.refused?.options === true);
+    if (c === undefined) throw new Error('no case of options refused');
+    const lax = withTenths({ make: (_options, caller) => TENTHS.make(undefined, caller) });
+    expect(judgeCase(lax, c)).toContain(
+      'tenthsFormat made a format, expected a refusal of the options',
+    );
+  });
+
+  it("proves a refusal of options of a format of no raising read, and holds a bound's figures", () => {
+    const quiet = withTenths({ reads: TENTHS.reads.filter((e) => e.kind !== 'raising') });
+    expect(optionsRefusalProof(quiet, quiet.adapter, 'tenths')).toEqual([]);
+    const bounded = {
+      ...ADAPTER,
+      refusalFields: { ...ADAPTER.refusalFields, bound: 'bound' as const },
+    };
+    const planted = plantedAdapter(bounded, 'tenths', (made) =>
+      withMember(
+        made,
+        'read',
+        refusingWith(() => ({ bound: { at: 'a' } })),
+      ),
+    );
+    expect(judgeCase({ ...HUB, adapter: planted }, byId('tenths-reads.7')).join('\n')).toContain(
+      'holds bound, a bound that holds a string',
+    );
+  });
+
+  it('alters the last letter or digit after the index, and no text it cannot', () => {
+    expect(alteredText('', undefined)).toBeUndefined();
+    expect(alteredText('ab', 1)).toBeUndefined();
+    expect(alteredText('ab', 0)).toBe('ac');
+    expect(alteredText('a9', 0)).toBe('a0');
+    expect(alteredText('a.', 0)).toBeUndefined();
   });
 });

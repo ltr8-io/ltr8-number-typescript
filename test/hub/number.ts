@@ -46,6 +46,7 @@ import {
   type Complex,
 } from '../../src/index.js';
 import * as PACKAGE from '../../src/index.js';
+import { GIVES } from './gives.js';
 import {
   type Adapter,
   type Counts,
@@ -104,14 +105,16 @@ const SYNTAX = { CHARACTER: true, END: true, NAN: true, INFINITY: true };
 const WHOLE = { ...SYNTAX, SPECIAL_VALUE: true };
 const INTEGER = { ...WHOLE, DECIMAL: true };
 
-function listing(more: Partial<Listing> & Pick<Listing, 'reasons' | 'writes'>): Listing {
+function listing(
+  more: Partial<Listing> & Pick<Listing, 'reasons' | 'writes' | 'writesValue'>,
+): Listing {
   return { options: GRAMMAR, constraints: [...LENGTHS], ...more };
 }
 
-const FORM = listing({ reasons: SYNTAX, writes: false });
-const SCAN = listing({ reasons: SYNTAX, constraints: [], writes: false });
-const RATIONAL = listing({ reasons: WHOLE, writes: false });
-const COMPLEX = listing({ reasons: WHOLE, writes: true });
+const FORM = listing({ reasons: SYNTAX, writes: false, writesValue: false });
+const SCAN = listing({ reasons: SYNTAX, constraints: [], writes: false, writesValue: false });
+const RATIONAL = listing({ reasons: WHOLE, writes: false, writesValue: true });
+const COMPLEX = listing({ reasons: WHOLE, writes: true, writesValue: true });
 
 function integers(reasons: Listing['reasons'], more: Partial<Listing> = {}): Listing {
   return listing({
@@ -119,6 +122,7 @@ function integers(reasons: Listing['reasons'], more: Partial<Listing> = {}): Lis
     reasons,
     constraints: [...LENGTHS, ...BOUNDS, 'size'],
     writes: true,
+    writesValue: true,
     ...more,
   });
 }
@@ -131,6 +135,8 @@ function floats(reasons: Listing['reasons'], writes: boolean): Listing {
     // The step judges the text's exact value, and the overflow the text's rounding (Writing).
     textConstraints: ['refuse_overflow', 'multiple_of'],
     writes,
+    // No case of a hexadecimal float holds a value: its reads alone are of the suite.
+    writesValue: writes,
   });
 }
 
@@ -141,6 +147,7 @@ const DECIMAL = listing({
   // "The exponent is a rule every read holds, and a case refused for it is not read again."
   textConstraints: ['exponent'],
   writes: true,
+  writesValue: true,
 });
 
 const DECIMAL_TEXT: Listing = {
@@ -148,9 +155,18 @@ const DECIMAL_TEXT: Listing = {
   reasons: {},
   constraints: ['max_integer_digits'],
   writes: false,
+  writesValue: true,
+  readsText: false,
 };
 
-const BINARY64_TEXT: Listing = { options: [], reasons: {}, constraints: [], writes: false };
+const BINARY64_TEXT: Listing = {
+  options: [],
+  reasons: {},
+  constraints: [],
+  writes: false,
+  writesValue: true,
+  readsText: false,
+};
 
 // ── a case's options as the library's ───────────────────────────────────────────────────────
 
@@ -213,84 +229,118 @@ export class CallerRefusal extends Error {
   }
 }
 
-function caller(
+/** What the library handed a caller refusal of a read: the text, the range and the format. */
+interface Handed {
+  readonly text: unknown;
+  readonly from: number;
+  readonly to: number;
+  readonly format: unknown;
+}
+
+type Figures = { readonly [K in 'index' | 'count' | 'bound']?: PortRefusal[K] | undefined };
+
+function refusal(
   kind: RefusalKind,
   name: string,
-  more: { readonly [K in keyof PortRefusal]?: PortRefusal[K] | undefined } = {},
+  more: Figures,
+  side: Pick<PortRefusal, 'caller' | 'handed'>,
 ): CallerRefusal {
   const figures = Object.fromEntries(Object.entries(more).filter(([, v]) => v !== undefined));
-  return new CallerRefusal({ kind, name, ...figures, caller: true });
+  return new CallerRefusal({ kind, name, ...figures, ...side });
+}
+
+/** A refusal of the reader's caller refusal of a read, holding what the library handed it. */
+function read(handed: Handed, kind: RefusalKind, name: string, more: Figures = {}): CallerRefusal {
+  return refusal(kind, name, more, { caller: 'read', handed });
+}
+
+/** A refusal of the reader's caller refusal of a write. */
+function write(kind: RefusalKind, name: string, more: Figures = {}): CallerRefusal {
+  return refusal(kind, name, more, { caller: 'write' });
 }
 
 const INTEGER_READ: IntegerReadRefusal = {
-  syntax: (_t, _f, _to, _format, reason, index) => caller('syntax', reason, { index }),
-  length: (_t, _f, _to, _format, constraint, count, bound) =>
-    caller('constraint', constraint, { count, bound }),
-  size: (_t, _f, _to, _format, size) => caller('constraint', 'SIZE', { bound: size.bits }),
-  bound: (_t, _f, _to, _format, constraint) => caller('constraint', constraint),
-  limit: (_t, _f, _to, _format, limit, bound, index) => caller('limit', limit, { bound, index }),
+  syntax: (text, from, to, format, reason, index) =>
+    read({ text, from, to, format }, 'syntax', reason, { index }),
+  length: (text, from, to, format, constraint, count, bound) =>
+    read({ text, from, to, format }, 'constraint', constraint, { count, bound }),
+  size: (text, from, to, format, size) =>
+    read({ text, from, to, format }, 'constraint', 'SIZE', { bound: size.bits }),
+  bound: (text, from, to, format, constraint) =>
+    read({ text, from, to, format }, 'constraint', constraint),
+  limit: (text, from, to, format, limit, bound, index) =>
+    read({ text, from, to, format }, 'limit', limit, { bound, index }),
 };
 
 const INTEGER_WRITE: IntegerWriteRefusal = {
-  syntax: (_text, _format, reason, index) => caller('syntax', reason, { index }),
-  length: (_format, constraint, count, bound) => caller('constraint', constraint, { count, bound }),
-  size: (_text, _format, size) => caller('constraint', 'SIZE', { bound: size.bits }),
-  bound: (_text, _format, constraint) => caller('constraint', constraint),
+  syntax: (_text, _format, reason, index) => write('syntax', reason, { index }),
+  length: (_format, constraint, count, bound) => write('constraint', constraint, { count, bound }),
+  size: (_text, _format, size) => write('constraint', 'SIZE', { bound: size.bits }),
+  bound: (_text, _format, constraint) => write('constraint', constraint),
 };
 
 const DECIMAL_READ: DecimalReadRefusal = {
-  syntax: (_t, _f, _to, _format, reason, index) => caller('syntax', reason, { index }),
-  length: (_t, _f, _to, _format, constraint, count, bound) =>
-    caller('constraint', constraint, { count, bound }),
-  bound: (_t, _f, _to, _format, constraint) => caller('constraint', constraint),
-  limit: (_t, _f, _to, _format, limit, bound) => caller('limit', limit, { bound }),
+  syntax: (text, from, to, format, reason, index) =>
+    read({ text, from, to, format }, 'syntax', reason, { index }),
+  length: (text, from, to, format, constraint, count, bound) =>
+    read({ text, from, to, format }, 'constraint', constraint, { count, bound }),
+  bound: (text, from, to, format, constraint) =>
+    read({ text, from, to, format }, 'constraint', constraint),
+  limit: (text, from, to, format, limit, bound) =>
+    read({ text, from, to, format }, 'limit', limit, { bound }),
 };
 
 const DECIMAL_WRITE: DecimalWriteRefusal = {
-  syntax: (_text, _format, reason, index) => caller('syntax', reason, { index }),
-  length: (_format, constraint, count, bound) => caller('constraint', constraint, { count, bound }),
-  bound: (_text, _format, constraint) => caller('constraint', constraint),
-  limit: (_text, _format, limit, bound) => caller('limit', limit, { bound }),
+  syntax: (_text, _format, reason, index) => write('syntax', reason, { index }),
+  length: (_format, constraint, count, bound) => write('constraint', constraint, { count, bound }),
+  bound: (_text, _format, constraint) => write('constraint', constraint),
+  limit: (_text, _format, limit, bound) => write('limit', limit, { bound }),
 };
 
 const FLOAT_READ: FloatReadRefusal = {
-  syntax: (_t, _f, _to, _format, reason, index) => caller('syntax', reason, { index }),
-  length: (_t, _f, _to, _format, constraint, count, bound) =>
-    caller('constraint', constraint, { count, bound }),
-  bound: (_t, _f, _to, _format, constraint) => caller('constraint', constraint),
-  constraint: (_t, _f, _to, _format, constraint) => caller('constraint', constraint),
+  syntax: (text, from, to, format, reason, index) =>
+    read({ text, from, to, format }, 'syntax', reason, { index }),
+  length: (text, from, to, format, constraint, count, bound) =>
+    read({ text, from, to, format }, 'constraint', constraint, { count, bound }),
+  bound: (text, from, to, format, constraint) =>
+    read({ text, from, to, format }, 'constraint', constraint),
+  constraint: (text, from, to, format, constraint) =>
+    read({ text, from, to, format }, 'constraint', constraint),
 };
 
 const FLOAT_WRITE: FloatWriteRefusal = {
-  syntax: (_text, _format, reason, index) => caller('syntax', reason, { index }),
-  length: (_format, constraint, count, bound) => caller('constraint', constraint, { count, bound }),
-  bound: (_text, _format, constraint) => caller('constraint', constraint),
-  constraint: (_text, _format, constraint) => caller('constraint', constraint),
-  unwritable: (_format, reason) => caller('unwritable', reason),
+  syntax: (_text, _format, reason, index) => write('syntax', reason, { index }),
+  length: (_format, constraint, count, bound) => write('constraint', constraint, { count, bound }),
+  bound: (_text, _format, constraint) => write('constraint', constraint),
+  constraint: (_text, _format, constraint) => write('constraint', constraint),
+  unwritable: (_format, reason) => write('unwritable', reason),
 };
 
 const RATIONAL_READ: RationalReadRefusal = {
-  syntax: (_t, _f, _to, _format, reason, index) => caller('syntax', reason, { index }),
-  length: (_t, _f, _to, _format, constraint, count, bound) =>
-    caller('constraint', constraint, { count, bound }),
+  syntax: (text, from, to, format, reason, index) =>
+    read({ text, from, to, format }, 'syntax', reason, { index }),
+  length: (text, from, to, format, constraint, count, bound) =>
+    read({ text, from, to, format }, 'constraint', constraint, { count, bound }),
 };
 
 const RATIONAL_WRITE: RationalWriteRefusal = {
-  syntax: (_text, _format, reason, index) => caller('syntax', reason, { index }),
-  length: (_format, constraint, count, bound) => caller('constraint', constraint, { count, bound }),
+  syntax: (_text, _format, reason, index) => write('syntax', reason, { index }),
+  length: (_format, constraint, count, bound) => write('constraint', constraint, { count, bound }),
 };
 
 const COMPLEX_READ: ComplexReadRefusal = {
-  syntax: (_t, _f, _to, _format, reason, index) => caller('syntax', reason, { index }),
-  length: (_t, _f, _to, _format, constraint, count, bound) =>
-    caller('constraint', constraint, { count, bound }),
-  limit: (_t, _f, _to, _format, limit, bound) => caller('limit', limit, { bound }),
+  syntax: (text, from, to, format, reason, index) =>
+    read({ text, from, to, format }, 'syntax', reason, { index }),
+  length: (text, from, to, format, constraint, count, bound) =>
+    read({ text, from, to, format }, 'constraint', constraint, { count, bound }),
+  limit: (text, from, to, format, limit, bound) =>
+    read({ text, from, to, format }, 'limit', limit, { bound }),
 };
 
 const COMPLEX_WRITE: ComplexWriteRefusal = {
-  syntax: (_text, _format, reason, index) => caller('syntax', reason, { index }),
-  length: (_format, constraint, count, bound) => caller('constraint', constraint, { count, bound }),
-  limit: (_text, _format, limit, bound) => caller('limit', limit, { bound }),
+  syntax: (_text, _format, reason, index) => write('syntax', reason, { index }),
+  length: (_format, constraint, count, bound) => write('constraint', constraint, { count, bound }),
+  limit: (_text, _format, limit, bound) => write('limit', limit, { bound }),
 };
 
 /**
@@ -303,22 +353,18 @@ export function refusalOf(thrown: unknown): PortRefusal | undefined {
   // Each figure the error holds is passed on, whatever its kind (refusalFigures).
   const figures = refusalFigures(thrown);
   if (thrown instanceof NumberSyntaxError) {
-    return { kind: 'syntax', name: thrown.reason, ...figures, caller: false };
+    return { kind: 'syntax', name: thrown.reason, ...figures };
   }
   if (thrown instanceof NumberLimitError) {
-    return { kind: 'limit', name: thrown.limit, ...figures, caller: false };
+    return { kind: 'limit', name: thrown.limit, ...figures };
   }
   if (thrown instanceof NumberConstraintError) {
-    return { kind: 'constraint', name: thrown.constraint, ...figures, caller: false };
+    return { kind: 'constraint', name: thrown.constraint, ...figures };
   }
   if (thrown instanceof NumberTextError) {
-    return { kind: 'unwritable', name: thrown.reason, ...figures, caller: false };
+    return { kind: 'unwritable', name: thrown.reason, ...figures };
   }
   return undefined;
-}
-
-function refusesOptions(thrown: unknown): boolean {
-  return thrown instanceof RangeError && refusalOf(thrown) === undefined;
 }
 
 // ── the package's helpers, each called through the recorder ─────────────────────────────────
@@ -660,7 +706,15 @@ const AS_GIVEN: readonly ReadEntry[] = [
 const WRITE_TEXT = { name: 'writeString', check: 'isWritableString' } as const;
 
 /** Characters about a text, none a number goes on with after a range's end: a range is read so. */
-const AROUND = { before: '-9.', after: '1e5' } as const;
+const AROUND = { before: '\u{1F600}-9.', after: '1e5' } as const;
+
+/** A format's `max_length`, which it holds in its `options` as `maxLength`. */
+function heldLength(format: object): number | undefined {
+  const options: unknown = Reflect.get(format, 'options');
+  const held: unknown =
+    typeof options === 'object' && options !== null ? Reflect.get(options, 'maxLength') : undefined;
+  return typeof held === 'number' ? held : undefined;
+}
 
 const GRAMMAR_MEMBERS = [
   'parse',
@@ -705,14 +759,15 @@ function grammarFormat(reads: readonly ReadEntry[]): FormatAdapter {
     factory: numberGrammar.name,
     make: (options, asCaller) => {
       if (asCaller) throw new TypeError('the grammar takes no caller’s refusal');
-      return numberGrammar(grammarOptions(options));
+      return recorded(numberGrammar, grammarOptions(options));
     },
     callerRefusals: false,
     standard: { name: 'JSON_NUMBER_GRAMMAR', format: JSON_NUMBER_GRAMMAR },
-    refusesOptions,
+    optionsRefusal: RangeError,
     reads,
     unasked: unaskedOfGrammar(reads.map((r) => r.name)),
     refusal: refusalOf,
+    heldLength,
     around: AROUND,
     readsOctets: false,
   };
@@ -822,7 +877,7 @@ function violations(width?: FloatWidth): NonNullable<FormatAdapter['violations']
     name: numberOptionViolations.name,
     judges: JUDGED,
     refuses: (options) =>
-      numberOptionViolations({
+      recorded(numberOptionViolations, {
         ...boundsOf(options),
         ...sizeOf(options),
         ...(width === undefined ? {} : { width }),
@@ -857,12 +912,12 @@ function integerFormatOf(
     listing: listed,
     factory: integerFormat.name,
     make: (options, asCaller) =>
-      integerFormat({
+      recorded(integerFormat, {
         ...integerOptions(options),
         ...(asCaller ? { readRefusal: INTEGER_READ, writeRefusal: INTEGER_WRITE } : {}),
       }),
     standard: { name: 'STANDARD_INTEGER_FORMAT', format: STANDARD_INTEGER_FORMAT },
-    refusesOptions,
+    optionsRefusal: RangeError,
     violations: violations(),
     reads,
     writes: INTEGER_WRITES,
@@ -870,6 +925,7 @@ function integerFormatOf(
     unasked: { readSafeInteger: SAFE, tryReadSafeInteger: SAFE, ...unasked },
     digitRun,
     refusal: refusalOf,
+    heldLength,
     value: (fields) => BigInt(fields as string),
     valueFields: (held) => String(held),
     around: AROUND,
@@ -981,7 +1037,7 @@ function hexFormMore(c: HubCase, helpers: Helpers): readonly string[] {
 }
 
 function hexFormRequired(c: HubCase): readonly string[] {
-  return c.input === undefined ? [] : ['numberGrammar', 'isHexFloat'];
+  return c.input === undefined ? [] : ['isHexFloat'];
 }
 
 function floatFormatOf(width: FloatWidth, hex: boolean): FormatAdapter {
@@ -1015,14 +1071,14 @@ function floatFormatOf(width: FloatWidth, hex: boolean): FormatAdapter {
     listing: floats(hex ? WHOLE : SYNTAX, !hex),
     factory: floatFormat.name,
     make: (options, asCaller) =>
-      floatFormat({
+      recorded(floatFormat, {
         ...floatOptions(options, width),
         ...(asCaller ? { readRefusal: FLOAT_READ, writeRefusal: FLOAT_WRITE } : {}),
       }),
     ...(width === 'BINARY64'
       ? { standard: { name: 'STANDARD_FLOAT_FORMAT', format: STANDARD_FLOAT_FORMAT } }
       : {}),
-    refusesOptions,
+    optionsRefusal: RangeError,
     violations: violations(width),
     reads: hex ? HEX_READS : decimalReads,
     // No case of a hexadecimal float holds `written`: its write is asked of a value read again,
@@ -1033,6 +1089,7 @@ function floatFormatOf(width: FloatWidth, hex: boolean): FormatAdapter {
       : { writeText: WRITE_TEXT }),
     unasked,
     refusal: refusalOf,
+    heldLength,
     value: (fields) => float(bitsOf(fields)),
     valueFields: (held) => bits(held as number),
     around: AROUND,
@@ -1063,19 +1120,20 @@ const DECIMAL_FORMAT: FormatAdapter = {
   listing: DECIMAL,
   factory: decimalFormat.name,
   make: (options = {}, asCaller) =>
-    decimalFormat({
+    recorded(decimalFormat, {
       ...grammarOptions(options),
       ...boundsOf(options),
       ...sizeOf(options),
       ...(asCaller ? { readRefusal: DECIMAL_READ, writeRefusal: DECIMAL_WRITE } : {}),
     }),
   standard: { name: 'STANDARD_DECIMAL_FORMAT', format: STANDARD_DECIMAL_FORMAT },
-  refusesOptions,
+  optionsRefusal: RangeError,
   violations: violations(),
   reads: [...typedReads(), { name: 'isValid', kind: 'whether' }, ...AS_GIVEN],
   writes: [{ name: 'write', check: 'isWritable', args: (_fields, held) => [held] }],
   writeText: WRITE_TEXT,
   refusal: refusalOf,
+  heldLength,
   value: (fields) => decimalOf(fieldsOf(fields)),
   valueFields: (held) => decimalFields(held as Decimal),
   around: AROUND,
@@ -1117,12 +1175,12 @@ const RATIONAL_FORMAT: FormatAdapter = {
   listing: RATIONAL,
   factory: rationalFormat.name,
   make: (options = {}, asCaller) =>
-    rationalFormat({
+    recorded(rationalFormat, {
       ...grammarOptions(options),
       ...(asCaller ? { readRefusal: RATIONAL_READ, writeRefusal: RATIONAL_WRITE } : {}),
     }),
   standard: { name: 'STANDARD_RATIONAL_FORMAT', format: STANDARD_RATIONAL_FORMAT },
-  refusesOptions,
+  optionsRefusal: RangeError,
   reads: valuedReads(termsOfForm, (numerator: bigint, denominator: bigint) => ({
     denominator: String(denominator),
     numerator: String(numerator),
@@ -1137,6 +1195,7 @@ const RATIONAL_FORMAT: FormatAdapter = {
   ],
   writeText: WRITE_TEXT,
   refusal: refusalOf,
+  heldLength,
   value: termsOf,
   valueFields: (held) => termsFields(held as Rational),
   acceptedValue: termsOfForm,
@@ -1163,12 +1222,12 @@ const COMPLEX_FORMAT: FormatAdapter = {
   listing: COMPLEX,
   factory: complexFormat.name,
   make: (options = {}, asCaller) =>
-    complexFormat({
+    recorded(complexFormat, {
       ...grammarOptions(options),
       ...(asCaller ? { readRefusal: COMPLEX_READ, writeRefusal: COMPLEX_WRITE } : {}),
     }),
   standard: { name: 'STANDARD_COMPLEX_FORMAT', format: STANDARD_COMPLEX_FORMAT },
-  refusesOptions,
+  optionsRefusal: RangeError,
   reads: valuedReads(complexExpected, (real: Decimal, imaginary: Decimal) =>
     complexValueFields({ real, imaginary }),
   ),
@@ -1182,6 +1241,7 @@ const COMPLEX_FORMAT: FormatAdapter = {
   ],
   writeText: WRITE_TEXT,
   refusal: refusalOf,
+  heldLength,
   value: complexOf,
   valueFields: (held) => complexValueFields(held as Complex),
   acceptedValue: complexExpected,
@@ -1213,12 +1273,14 @@ const DECIMAL_TEXT_FORMAT: FormatAdapter = {
   factory: decimalWriter.name,
   make: (options, asCaller) => {
     if (asCaller) throw new TypeError('the decimal writer takes no caller’s refusal');
-    return decimalWriter(writerOptions(options));
+    return recorded(decimalWriter, writerOptions(options));
   },
   callerRefusals: false,
-  refusesOptions,
+  optionsRefusal: RangeError,
   reads: [],
   writes: [{ name: 'write', args: (_fields, held) => [held] }],
+  // The README gives the decimal writer no max_length, and its write is held to its options.
+  unasked: { options: 'the options the writer was made with, which every write is held to' },
   refusal: refusalOf,
   value: (fields) => decimalOf(fieldsOf(fields)),
   around: AROUND,
@@ -1227,19 +1289,21 @@ const DECIMAL_TEXT_FORMAT: FormatAdapter = {
 
 /**
  * `binary64-text`'s write is the package's `floatText`, which no format holds: the adapter asks it
- * through an object that holds it alone, so that the reflection holds the one name.
+ * through an object of its own, whose one member `write` calls it, which the reader holds it to.
  */
 const BINARY64_TEXT_FORMAT: FormatAdapter = {
   listing: BINARY64_TEXT,
   factory: floatText.name,
+  // The format is the adapter's own object, whose one member calls the package's floatText.
+  factoryExported: false,
   make: (_options, asCaller) => {
     if (asCaller) throw new TypeError('floatText takes no caller’s refusal');
-    return Object.freeze({ floatText });
+    return Object.freeze({ write: (value: number) => recorded(floatText, value) });
   },
   callerRefusals: false,
-  refusesOptions,
+  optionsRefusal: RangeError,
   reads: [],
-  writes: [{ name: 'floatText', args: (_fields, held) => [held] }],
+  writes: [{ name: 'write', args: (_fields, held) => [held], exported: floatText.name }],
   refusal: refusalOf,
   value: (fields) => float64(bitsOf(fields)),
   around: AROUND,
@@ -1281,12 +1345,41 @@ export const OWN: Readonly<Record<string, (c: HubCase) => boolean>> = {
 /** This port declares it lacks one capability of the suite, as the hub's differences state. */
 export const DECLARED = { octets: 'every read takes a string, and none takes octets' } as const;
 
-/** The figure of each limit, as the README's list states it, by the sign of the text. */
-function limitBounds(format: string, limit: string, negative: boolean): readonly bigint[] {
-  if (limit === 'exponent' || limit === 'EXPONENT') return [BigInt(ETINY), BigInt(EMAX)];
+/**
+ * The figure of each limit, as the README's list states it: of `exponent`, the end of decimal128's
+ * exponents the case's text or value is past, which its exponent and not its sign decides; of
+ * `RANGE`, the end of the integer's range of the text's sign.
+ */
+function limitBounds(
+  format: string,
+  limit: string,
+  negative: boolean,
+  c: HubCase,
+): readonly bigint[] {
+  if (limit === 'exponent' || limit === 'EXPONENT') {
+    const end = exponentEnd(c);
+    return end === undefined ? [] : [end];
+  }
   if (format === 'int64') return negative ? [-(2n ** 63n)] : [2n ** 63n - 1n];
   if (format === 'uint64') return negative ? [0n] : [2n ** 64n - 1n];
   return [];
+}
+
+/** The end of decimal128's exponents a case's text or value is past, or none. */
+function exponentEnd(c: HubCase): bigint | undefined {
+  if (c.input !== undefined) {
+    const magnitude = c.input.replace(/^[+-]/u, '');
+    const read = decimalOfText(magnitude, c.input.startsWith('-'));
+    return 'limit' in read ? read.limit : undefined;
+  }
+  if (isFields(c.value)) {
+    const { unscaled, exponent } = decimalOf(c.value);
+    const digits = String(unscaled < 0n ? -unscaled : unscaled).length;
+    const adjusted = BigInt(digits - 1) + BigInt(exponent);
+    if (adjusted > BigInt(EMAX)) return BigInt(EMAX);
+    if (adjusted < BigInt(ETINY)) return BigInt(ETINY);
+  }
+  return undefined;
 }
 
 /**
@@ -1366,8 +1459,32 @@ export const ROUNDED_TWICE: readonly string[] = [
 ];
 
 export const DIFFERENCES: Differences = Object.fromEntries(
-  ROUNDED_TWICE.map((id) => [id, BINARY32_TWICE]),
+  ROUNDED_TWICE.map((id) => [id, { why: BINARY32_TWICE, gives: GIVES[id] ?? [] }]),
 );
+
+/** The commit of the hub the figures of this adapter are of. */
+export const PIN = 'a1476efa76a7bf37fca745a7069417877eb5b840';
+
+/** The names of the listing the README states in prose alone, each with where. */
+export const UNTABLED: Readonly<Record<string, string>> = {
+  // The grammar's reasons beside CHARACTER, under Refusals of the grammar.
+  'reason END': 'The formats',
+  'reason INFINITY': 'The formats',
+  'reason NAN': 'The formats',
+  // The grammar's switches, and the options of a float and of an integer.
+  'option allow_integral_decimals': 'The options',
+  'option allow_leading_point': 'The options',
+  'option allow_leading_zeros': 'The options',
+  'option allow_plus_sign': 'The options',
+  'option allow_radix_prefixes': 'The options',
+  'option allow_separators': 'The options',
+  'option allow_special_values': 'The options',
+  'option refuse_exponent': 'The options',
+  'option refuse_overflow': 'The options',
+  'option size': 'The options',
+  // Under The size of an integer.
+  'constraint size': 'The options',
+};
 
 /** What the suite comes to at the pinned commit. It changes with the pin. */
 export const COUNTS: Counts = {
@@ -1398,7 +1515,7 @@ export const COUNTS: Counts = {
     isWritableString: 16_973,
     numberFormToBigInt: 1_068,
     numberFormToDecimal: 1_226,
-    numberGrammar: 2_628,
+    numberGrammar: 60,
     numberOptionViolations: 10_004,
     'parse(a range of a string)': 10_095,
     'parse(string)': 10_095,
@@ -1445,13 +1562,13 @@ export const COUNTS: Counts = {
     'tryReadValue(string)': 6_478,
     'tryScan(a range of a string)': 6_585,
     'tryScan(string)': 6_585,
-    write: 9_136,
+    write: 9_139,
     'write again': 2_422,
     writeParts: 1_170,
     writeSafeInteger: 2_146,
     'writeSafeInteger again': 794,
     writeString: 16_973,
-    'written past the ceiling': 5,
+    'written past the ceiling': 4,
   },
 };
 
@@ -1538,5 +1655,20 @@ export function numberAdapter(counts: Counts = COUNTS, helpers: Helpers = HELPER
     counts,
     limitBounds,
     exports: EXPORTS,
+    untabled: UNTABLED,
+    // The commit of the hub these figures are of, which scripts/fetch-references.sh fetches.
+    pin: PIN,
+    // A refusal's class name and the name of its reason, constraint or limit; its figures; and,
+    // of a size, whether the bound is signed.
+    refusalFields: {
+      name: 'name',
+      reason: 'name',
+      constraint: 'name',
+      limit: 'name',
+      index: 'figure',
+      count: 'figure',
+      bound: 'bound',
+      signed: 'figure',
+    },
   };
 }

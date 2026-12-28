@@ -165,7 +165,7 @@ describe.skipIf(HUB === undefined)('the reader of ltr8-number, given a wrong ans
     ).not.toEqual([]);
   });
 
-  it('fails a limit of another bound, or with no index where the case states one', () => {
+  it('fails a limit of another bound or end, or with no index where the case states one', () => {
     const c = first((o) => o.format === 'int64' && o.refused?.reason === 'RANGE');
     expect(c.refused?.index).toBeDefined();
     const negative = c.input?.startsWith('-') === true;
@@ -192,6 +192,14 @@ describe.skipIf(HUB === undefined)('the reader of ltr8-number, given a wrong ans
         refusing(() => new NumberLimitError('EXPONENT', 6145n)),
       ),
     ).not.toEqual([]);
+    // A text past the least exponent, of no sign, refused at the other end of the bound.
+    const below = first(
+      (o) =>
+        o.format === 'decimal' && o.input === '1e-6177' && o.refused?.constraint === 'exponent',
+    );
+    const atEnd = (b: bigint) => () => new NumberLimitError('EXPONENT', b);
+    expect(planted(below, 'read', refusing(atEnd(-6176n)))).toEqual([]);
+    expect(planted(below, 'read', refusing(atEnd(6144n)))).not.toEqual([]);
   });
 
   it('fails a length of another count or bound, a constraint with an index, a caller refusal', () => {
@@ -225,7 +233,7 @@ describe.skipIf(HUB === undefined)('the reader of ltr8-number, given a wrong ans
                 kind: 'constraint',
                 name: 'MAX_LENGTH',
                 count: (value.refused?.count ?? 0) + 1,
-                caller: true,
+                caller: 'write',
               }),
           )(original)
         : original;
@@ -273,7 +281,7 @@ describe.skipIf(HUB === undefined)('the reader of ltr8-number, given a wrong ans
     const text = first((o) => o.format === 'decimal-text' && o.written !== undefined);
     expect(planted(text, 'write', () => () => '7')).not.toEqual([]);
     const special = first((o) => o.format === 'binary64-text');
-    expect(planted(special, 'floatText', () => () => '7.0')).not.toEqual([]);
+    expect(planted(special, 'write', () => () => '7.0')).not.toEqual([]);
   });
 
   it("fails a helper's wrong answer, of each helper the adapter asks", () => {
