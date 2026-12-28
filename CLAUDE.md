@@ -69,12 +69,26 @@ npm run smoke            # packs, installs into a throwaway project, imports it 
 CI runs the job on Node 24, the oldest `package.json` admits, and on the newest released line.
 
 `test/hub/` asks the library every case of the hub's conformance suite, through every entry point it
-gives the case's format; `test/hub/suite.ts` reads a suite to the contract in its `README.md`, and
-is the same file in every TypeScript port whose hub holds stated cases. It finds the hub where
-`LTR8_HUB_NUMBER` names a checkout, or in the directory `LTR8_HUBS` names, or in
-`.references/hubs/`, or beside this repository. **A hub that is not found reads green**: its cases
-skip unless `LTR8_REQUIRE_HUB_VECTORS` is set, as CI and the release set it. The commit is pinned in
-`scripts/fetch-references.sh`, and moving it is a change like any other.
+gives the case's format. `test/hub/suite.ts` is the reader: it reads a suite to the contract in its
+`README.md`, at version 3 of the case format, and judges each case. It holds nothing of this
+library, so that another TypeScript port whose hub is at version 3 copies it unchanged, with its own
+tests `test/hub/suite.test.ts` and `test/hub/engine.test.ts`; its header says what a library's
+adapter gives. `test/hub/engine.test.ts` proves, by a small made-up library, each part of the
+contract this library's suite does not reach, each by a wrong answer it fails.
+`test/hub/number.ts` is this library's adapter: its formats, their entry points, its refusals, the
+caller's refusals each read and write is asked through as well, the helpers it asks beside the
+formats, each through a recorder, and the figures a run comes to (`COUNTS`).
+`test/hub/number.test.ts` runs the suite through it, proves by planted wrong answers each
+comparison over this library's cases, and holds the package's exports to the names the reader asks
+and those set aside. `test/hub/twice.test.ts` works out from each case of `binary32` and
+`hex-float32` what the README holds a port that rounds a binary32 twice to, and holds the list of
+differences and the port's reads to it. Each case's judge tells a tally every entry point it asks,
+and is faulted for one the case's shape requires and it did not ask, and for one it asked that the
+shape does not require; the totals over the suite are held to exact figures, which change with the
+pin. It finds the hub where `LTR8_HUB_NUMBER` names a checkout, or in the directory `LTR8_HUBS`
+names, or in `.references/hubs/`, or beside this repository. **A hub that is not found reads
+green**: its cases skip unless `LTR8_REQUIRE_HUB_VECTORS` is set, as CI and the release set it. The
+commit is pinned in `scripts/fetch-references.sh`, and moving it is a change like any other.
 
 Packing builds first (`prepack`), so an archive made by `npm pack` or any publish holds the source
 at hand, never a `dist/` left from an earlier build.
@@ -244,8 +258,8 @@ Each is easy to break silently; the test that holds it is named.
   constraint carries the `bound` and the `count` of a length, and the `bound` and `signed` of a
   size. `NumberParserError` is the union and
   `isNumberParserError` its guard (ltr8-io-standards `docs/limits.md`). `test/hub/number.test.ts`
-  reads the README's list through `suiteLimits` and holds every case refused for one to the limit
-  kind (`kinds.test.ts`, `test/hub/number.test.ts`).
+  holds the README's list to the port's limits, and the reader holds every case refused for one to
+  the limit kind (`kinds.test.ts`, `test/hub/number.test.ts`).
 - **Only the reads of the float format round**, `read` and `readHexFloat`, each to the nearest of
   its width, which past the greatest is an infinity. A format that reads no infinity, or one given
   `refuseOverflow`, refuses a finite text that rounds to one for the constraint `REFUSE_OVERFLOW`,
@@ -262,14 +276,17 @@ Each is easy to break silently; the test that holds it is named.
 - **A scan gives back nothing it took**: `1.` refuses, and does not end at the `1`
   (`scan.test.ts`).
 - **A binary32 is rounded twice**, to the binary64 and then by `Math.fround`, which the hub's
-  `docs/differences.md` lists. `test/hub/number.test.ts` reads that list and holds the port to it, and
-  holds the answer to be a binary32, so
-  `scripts/fetch-references.sh` fetches the page beside the suite.
+  `docs/differences.md` lists. The README holds such a port to the binary32 nearest the binary64
+  nearest the text, and its bounds rounded so; the 58 cases where that is not the answer stated are
+  the adapter's differences, and `test/hub/twice.test.ts` works the list out from the cases and
+  holds the port's read of each to it.
 - **A refusal holds nothing of the input**, safe to log: a message states the reason and the
   index, the option and the bound of one on a length, or the limit and its bound, and no character
   of the text and no value it writes; no field of an error returns the text, and no error has a
   cause. A caller that shows the text quotes it with ltr8-unicode-units' `quote`
   (`no-input.test.ts`, `syntax-error.test.ts`).
-- **Every case of the hub's suite runs and passes, skipping none** (`test/hub/number.test.ts`). A
-  failing case is a defect of the library or of the case, and either is an issue at the hub: neither
-  the reader nor the case is bent to pass.
+- **Every case of the hub's suite runs and passes**, but the 779 of `octets`, which the hub's
+  `docs/differences.md` says the port lacks, since every read takes a string, and the 58 the
+  adapter lists as differences, which `test/hub/twice.test.ts` holds to the README's answer
+  (`test/hub/number.test.ts`). A failing case is a defect of the library or of the
+  case, and either is an issue at the hub: neither the reader nor the case is bent to pass.

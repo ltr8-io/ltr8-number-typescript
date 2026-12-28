@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Fetches the hub's conformance suite into the gitignored .references/ directory: the conformance/
-# directory of ltr8-number, the repository the ports of this library share, and the differences its
-# docs/differences.md lists, which the suite is read by. test/hub/ asks this library every case.
+# directory of ltr8-number, the repository the ports of this library share. test/hub/ asks this
+# library every case.
 #
 # It is pinned to a commit by its full SHA, never a branch or a tag: the cases this library is held
 # to change with a deliberate commit here and with nothing else.
@@ -15,7 +15,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REF_DIR="$REPO_ROOT/.references"
 
 HUB_REPO="https://github.com/ltr8-io/ltr8-number"
-HUB_PIN="083cc52f024bbdf3822b261c5bdf9bb334e6be68"
+HUB_PIN="a1476efa76a7bf37fca745a7069417877eb5b840"
 
 if [ "${1:-}" = "--force" ]; then
   echo "==> --force: removing $REF_DIR"
@@ -53,7 +53,7 @@ fetch_pinned() {
   echo "    $dir -> $(git -C "$path" rev-parse --short HEAD)"
 }
 
-fetch_pinned hubs/ltr8-number "$HUB_REPO" "$HUB_PIN" /conformance/ /docs/differences.md
+fetch_pinned hubs/ltr8-number "$HUB_REPO" "$HUB_PIN" /conformance/
 
 echo
 echo "References ready in .references/"
