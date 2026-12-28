@@ -12,6 +12,61 @@ import { LONGEST } from './length.js';
 /** A text spelt, or the length of one longer than any format admits. */
 export type Spelt = string | { readonly length: number };
 
+/**
+ * A length of a text not built, counted only where it is asked for, and once: a check asks none.
+ */
+function lazyLength(count: () => number): { readonly length: number } {
+  let held: number | undefined;
+  return {
+    get length(): number {
+      held ??= count();
+      return held;
+    },
+  };
+}
+
+/** The most bits of a magnitude of no more digits than the longest text: 2^3400 has 1,024. */
+const WRITTEN_BITS = 3400;
+
+/**
+ * The decimal digits of a magnitude, or, where it has more than the longest text a format admits,
+ * their count alone, counted where it is asked for. No digit of a vast `bigint` is written out: its
+ * hexadecimal length, which costs little, bounds the count to two figures, and one power of ten
+ * tells which.
+ */
+export function spellMagnitude(magnitude: bigint): Spelt {
+  const hex = magnitude.toString(16).length;
+  if (hex * 4 <= WRITTEN_BITS) {
+    return magnitude.toString();
+  }
+  const bits = (hex - 1) * 4 + (magnitude >> BigInt((hex - 1) * 4)).toString(2).length;
+  // 2^(bits - 1) <= magnitude, so it has at least this many digits, one fewer for the rounding of
+  // the product.
+  const least = Math.floor((bits - 1) * Math.LOG10E * Math.LN2);
+  if (least <= LONGEST) {
+    return magnitude.toString();
+  }
+  return lazyLength(() => {
+    let digits = least;
+    let power = 10n ** BigInt(digits);
+    while (magnitude >= power) {
+      power *= 10n;
+      digits++;
+    }
+    return digits;
+  });
+}
+
+/** An integer as an integer format writes it: its decimal digits, a `-` before a negative. */
+export function spellInteger(value: bigint): Spelt {
+  const negative = value < 0n;
+  const digits = spellMagnitude(negative ? -value : value);
+  if (typeof digits === 'string') {
+    return negative ? `-${digits}` : digits;
+  }
+  return lazyLength(() => (negative ? 1 : 0) + digits.length);
+}
+
 /** A decimal read once, by its two fields, or `undefined` where the value is not one. */
 export function decimalOf(value: unknown): Decimal | undefined {
   if (typeof value !== 'object' || value === null) {
@@ -32,7 +87,11 @@ export function decimalOf(value: unknown): Decimal | undefined {
  */
 export function spellDecimal(value: Decimal, plain: boolean): Spelt {
   const negative = value.unscaled < 0n;
-  const digits = (negative ? -value.unscaled : value.unscaled).toString();
+  const spelt = spellMagnitude(negative ? -value.unscaled : value.unscaled);
+  if (typeof spelt !== 'string') {
+    return lazyLength(() => vastDecimalLength(negative, spelt.length, value.exponent, plain));
+  }
+  const digits = spelt;
   const sign = negative ? '-' : '';
   let exponent = value.exponent;
   if (value.unscaled === 0n) {
@@ -68,6 +127,27 @@ export function spellDecimal(value: Decimal, plain: boolean): Spelt {
   return `${sign}0.${'0'.repeat(places - digits.length)}${digits}`;
 }
 
+/**
+ * The length of a decimal's spelling, of a non-zero unscaled value of `count` digits, as
+ * {@link spellDecimal} would spell it.
+ */
+function vastDecimalLength(
+  negative: boolean,
+  count: number,
+  exponent: number,
+  plain: boolean,
+): number {
+  const sign = negative ? 1 : 0;
+  const adjusted = exponent + count - 1;
+  if (!plain && (exponent > 0 || adjusted < -6)) {
+    return sign + count + (count > 1 ? 1 : 0) + 2 + String(Math.abs(adjusted)).length;
+  }
+  if (exponent >= 0) {
+    return sign + count + exponent;
+  }
+  return sign + (count > -exponent ? count + 1 : 2 - exponent);
+}
+
 /** The length of a spelling, in code points: each character spelt is one unit. */
 export function speltLength(spelt: Spelt): number {
   return typeof spelt === 'string' ? spelt.length : spelt.length;
@@ -88,12 +168,18 @@ export function spellComplex(real: Decimal, imaginary: Decimal, plain: boolean):
   if (typeof first === 'string' && typeof second === 'string') {
     return `${first}${negative ? '-' : '+'}${second}i`;
   }
-  return { length: speltLength(first) + 1 + speltLength(second) + 1 };
+  return lazyLength(() => speltLength(first) + 1 + speltLength(second) + 1);
 }
 
 /** A rational as a rational format writes it: its terms as given, joined by a slash. */
-export function spellRational(numerator: bigint, denominator: bigint): string {
-  return `${numerator.toString()}/${denominator.toString()}`;
+export function spellRational(numerator: bigint, denominator: bigint): Spelt {
+  const negative = numerator < 0n;
+  const top = spellMagnitude(negative ? -numerator : numerator);
+  const bottom = spellMagnitude(denominator);
+  if (typeof top === 'string' && typeof bottom === 'string') {
+    return `${negative ? '-' : ''}${top}/${bottom}`;
+  }
+  return lazyLength(() => (negative ? 1 : 0) + top.length + 1 + bottom.length);
 }
 
 /**

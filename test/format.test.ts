@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   COMPLEX_READ_REFUSAL,
   complexFormat,
@@ -486,6 +486,92 @@ describe('the writes', () => {
       bound: 128,
       count: 6178,
     });
+    // The longest a format admits is written: 1,024 code points, and one more refused.
+    const longest = decimalFormat({ refuseExponent: true, maxLength: 1024 });
+    expect(longest.write(d(1n, 1023))).toBe(`1${'0'.repeat(1023)}`);
+    expect(longest.write(d(-1n, -1021))).toHaveLength(1024);
+    expect(refusalOf(longest.write, d(1n, 1024))).toStrictEqual({
+      constraint: 'MAX_LENGTH',
+      bound: 1024,
+      count: 1025,
+    });
+  });
+
+  it('count a complex too long to write, its i among the characters', () => {
+    const plain = complexFormat({ refuseExponent: true });
+    // 1 and 2,000 zeros, a sign, a digit and the i.
+    expect(refusalOf(() => plain.writeParts(d(1n, 2000), d(-1n)), undefined)).toStrictEqual({
+      constraint: 'MAX_LENGTH',
+      bound: 128,
+      count: 2004,
+    });
+    expect(refusalOf(() => plain.writeParts(d(1n), d(1n, 2000)), undefined)).toStrictEqual({
+      constraint: 'MAX_LENGTH',
+      bound: 128,
+      count: 2004,
+    });
+  });
+
+  it('refuse a vast bigint for its length, the count exact, without its digits written out', () => {
+    const decimalToString = vi.spyOn(BigInt.prototype, 'toString');
+    const vast = 10n ** 100_000n;
+    const length = (count: number) => ({ constraint: 'MAX_LENGTH', bound: 128, count });
+    expect(refusalOf(integerFormat().write, vast)).toStrictEqual(length(100_001));
+    expect(refusalOf(integerFormat().write, -vast + 1n)).toStrictEqual(length(100_001));
+    expect(refusalOf(integerFormat().write, -vast)).toStrictEqual(length(100_002));
+    expect(integerFormat().isWritable(vast)).toBe(false);
+    expect(refusalOf(() => rationalFormat().writeParts(-vast, vast - 1n), undefined)).toStrictEqual(
+      length(200_003),
+    );
+    expect(rationalFormat().isWritableParts(1n, vast)).toBe(false);
+    // 1, a point, 100,000 digits, e+ and 100003.
+    expect(refusalOf(decimalFormat().write, d(vast, 3))).toStrictEqual(length(100_010));
+    expect(refusalOf(decimalFormat().write, d(vast, -3))).toStrictEqual(length(100_002));
+    expect(refusalOf(decimalFormat({ refuseExponent: true }).write, d(-vast, 5))).toStrictEqual(
+      length(100_007),
+    );
+    expect(refusalOf(decimalFormat({ refuseExponent: true }).write, d(vast, -3))).toStrictEqual(
+      length(100_002),
+    );
+    expect(refusalOf(() => complexFormat().writeParts(d(vast), d(-1n)), undefined)).toStrictEqual(
+      length(100_004),
+    );
+    // No decimal digits of a value of more than 1,024 were written: only its hexadecimal.
+    const decimal = decimalToString.mock.calls
+      .map((call, i) => [call, decimalToString.mock.results[i]?.value] as const)
+      .filter(([call]) => call[0] === undefined || call[0] === 10)
+      .map(([, text]) => String(text).length);
+    decimalToString.mockRestore();
+    expect(Math.max(...decimal)).toBeLessThan(1100);
+    // A bigint at the longest is written; one digit more is refused.
+    const longest = integerFormat({ maxLength: 1024 });
+    expect(longest.write(-(10n ** 1022n))).toHaveLength(1024);
+    expect(longest.write(2n ** 3400n)).toHaveLength(1024);
+    // The count reckoned without the digits is theirs, at each power of ten and of two about it.
+    for (let power = 1020; power <= 1100; power++) {
+      for (const base of [10n ** BigInt(power), 2n ** BigInt(power * 4)]) {
+        for (const value of [base - 1n, base, base + 1n, -base]) {
+          const text = value.toString();
+          expect(refusalOf(longest.write, value)).toStrictEqual(
+            text.length <= 1024
+              ? undefined
+              : { constraint: 'MAX_LENGTH', bound: 1024, count: text.length },
+          );
+        }
+      }
+    }
+    for (const [value, count] of [
+      [2n ** 3402n, 1025],
+      [-(2n ** 3402n), 1026],
+      [10n ** 1030n, 1031],
+      [10n ** 1030n - 1n, 1030],
+    ] as const) {
+      expect(refusalOf(longest.write, value)).toStrictEqual({
+        constraint: 'MAX_LENGTH',
+        bound: 1024,
+        count,
+      });
+    }
   });
 
   it('write a complex with both parts, and a rational as given, not reduced', () => {
@@ -497,7 +583,11 @@ describe('the writes', () => {
     expect(rational.write({ numerator: 2n, denominator: 4n })).toBe('2/4');
     expect(rational.writeParts(-2n, 4n)).toBe('-2/4');
     expect(rational.writeParts(0n, 7n)).toBe('0/7');
-    expect(() => rational.writeParts(1n, 0n)).toThrow(RangeError);
+    // A denominator not positive is no rational's: a TypeError, as any value that is none.
+    expect(() => rational.writeParts(1n, 0n)).toThrow(
+      new TypeError('denominator must be positive'),
+    );
+    expect(() => rational.write({ numerator: 1n, denominator: -2n })).toThrow(TypeError);
     expect(rational.isWritableParts(1n, -1n)).toBe(false);
   });
 

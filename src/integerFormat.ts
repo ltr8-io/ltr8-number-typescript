@@ -20,7 +20,15 @@ import {
   type NumberSyntaxReason,
 } from './errors.js';
 import { writtenOf } from './exact.js';
-import { admitted, isFault, readsOf, settledRefusal, syntaxFault, type Fault } from './format.js';
+import {
+  admitted,
+  isFault,
+  judgedWrite,
+  readsOf,
+  settledRefusal,
+  syntaxFault,
+  type Fault,
+} from './format.js';
 import type { LengthConstraint } from './length.js';
 import {
   copied,
@@ -31,6 +39,7 @@ import {
   type ResolvedNumberGrammarOptions,
 } from './options.js';
 import { judgedNumber } from './reading.js';
+import { spellInteger } from './spell.js';
 import { numberFormToBigInt, writtenForm } from './values.js';
 
 /** A bound or the step of an integer format: an exact decimal, or an integer. */
@@ -495,7 +504,11 @@ export function integerFormat(options: IntegerFormatOptions = {}): IntegerFormat
       if (typeof value !== 'bigint') {
         throw new TypeError('value must be a bigint');
       }
-      return admitted(value.toString(), whole, refuseWrite);
+      const answer = judgedWrite(spellInteger(value), whole, settings.maxLength);
+      if (typeof answer !== 'string') {
+        throw refuseWrite(answer.text, answer.fault);
+      }
+      return answer;
     },
     writeSafeInteger: (value: number): string => {
       if (!Number.isSafeInteger(value)) {
@@ -510,7 +523,8 @@ export function integerFormat(options: IntegerFormatOptions = {}): IntegerFormat
       return admitted(text, whole, refuseWrite);
     },
     isWritable: (value: bigint): boolean =>
-      typeof value === 'bigint' && !isFault(whole(value.toString())),
+      typeof value === 'bigint' &&
+      typeof judgedWrite(spellInteger(value), whole, settings.maxLength) === 'string',
     isWritableSafeInteger: (value: number): boolean =>
       Number.isSafeInteger(value) && !isFault(whole(BigInt(value).toString())),
     isWritableString: (text: string): boolean => integers.isValid(text),

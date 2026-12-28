@@ -54,13 +54,16 @@ export interface DecimalWriter {
    * place below the last place kept rounds to zero, whatever its exponent, and its digits before
    * the point are counted from its digits and its exponent before any is written, so no power of
    * ten of its exponent is built. With no `maxIntegerDigits`, nothing bounds the text of a value
-   * of a vast positive exponent, nor, with no `maxFractionDigits`, of a vast negative one, and a
-   * text longer than a string holds is the host's `RangeError`.
+   * of a vast positive exponent, nor, with no `maxFractionDigits`, of a vast negative one: a
+   * text longer than a string holds, 2^29 - 24 characters as in V8, is refused before any of it is
+   * built.
    *
    * @throws NumberConstraintError naming `MAX_INTEGER_DIGITS`, whose `bound` is the writer's
    *   `maxIntegerDigits`, where the value once rounded has more digits than that before its point;
    *   it holds nothing of the value
    * @throws TypeError if `value` is no decimal: a `bigint` `unscaled` and a safe integer `exponent`
+   * @throws RangeError where the text would be longer than a string holds, its message giving the
+   *   length and the most
    */
   readonly write: (value: Decimal) => string;
 }
@@ -174,20 +177,40 @@ export function decimalWriter(options: DecimalWriterOptions = {}): DecimalWriter
     if (maxIntegerDigits !== undefined && digits.length + exponent > maxIntegerDigits) {
       throw new NumberConstraintError('MAX_INTEGER_DIGITS', maxIntegerDigits);
     }
-    return (negative ? '-' : '') + plain(digits, exponent, minFractionDigits);
+    return (negative ? '-' : '') + plain(digits, exponent, minFractionDigits, negative);
   };
 
   return Object.freeze({ options: stated, write });
 }
 
 /**
+ * The longest string the host holds, V8's, in UTF-16 units: 2^29 - 24. A text longer is refused
+ * before any of it is built, in the library's words, where the host would refuse it as it is built.
+ */
+const LONGEST_STRING = 2 ** 29 - 24;
+
+/** @throws RangeError where the text would be longer than a string holds */
+function held(length: number): void {
+  if (length > LONGEST_STRING) {
+    throw new RangeError(
+      `the text would be ${String(length)} characters long, longer than a string holds, ${String(LONGEST_STRING)}`,
+    );
+  }
+}
+
+/**
  * The digits of a non-zero magnitude times ten to `exponent`, as plain text: the point placed by
  * the exponent, the fraction's trailing zeros dropped down to `least` and zeros added up to it.
+ * Its length, with a sign where `negative`, is reckoned before any of it is built.
+ *
+ * @throws RangeError where the text would be longer than a string holds
  */
-function plain(digits: string, exponent: number, least: number): string {
+function plain(digits: string, exponent: number, least: number, negative: boolean): string {
   const n = digits.length;
   const scale = -exponent;
+  const sign = negative ? 1 : 0;
   if (scale <= 0) {
+    held(sign + n - scale + (least > 0 ? 1 + least : 0));
     return digits + '0'.repeat(-scale) + (least > 0 ? `.${'0'.repeat(least)}` : '');
   }
   let trailing = 0;
@@ -196,6 +219,7 @@ function plain(digits: string, exponent: number, least: number): string {
   }
   const fraction = scale - trailing;
   const written = Math.max(fraction, least);
+  held(sign + (n > scale ? n - scale : 1) + (written === 0 ? 0 : 1 + written));
   const whole = n > scale ? digits.slice(0, n - scale) : '0';
   if (written === 0) {
     return whole;

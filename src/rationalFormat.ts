@@ -4,7 +4,6 @@ import {
   counted,
   answered,
   checkedValue,
-  isFault,
   judgedWrite,
   readsOf,
   settledRefusal,
@@ -182,13 +181,13 @@ function rationalOf(value: unknown): readonly [unknown, unknown] | undefined {
   return [numerator, denominator];
 }
 
-/** @throws TypeError or RangeError where the terms are not a rational's */
+/** @throws TypeError where the terms are not a rational's: a denominator not positive is none */
 function checkedTerms(numerator: unknown, denominator: unknown): readonly [bigint, bigint] {
   if (typeof numerator !== 'bigint' || typeof denominator !== 'bigint') {
     throw new TypeError('numerator and denominator must each be a bigint');
   }
   if (denominator <= 0n) {
-    throw new RangeError('denominator must be positive');
+    throw new TypeError('denominator must be positive');
   }
   return [numerator, denominator];
 }
@@ -262,7 +261,8 @@ export function rationalFormat(options: RationalFormatOptions = {}): RationalFor
     return answer;
   };
   const writable = (terms: readonly [bigint, bigint] | undefined): boolean =>
-    terms !== undefined && !isFault(judged(spellRational(terms[0], terms[1])));
+    terms !== undefined &&
+    typeof judgedWrite(spellRational(terms[0], terms[1]), judged, settings.maxLength) === 'string';
 
   const format: RationalFormat = Object.freeze({
     options: resolved,

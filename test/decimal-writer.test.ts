@@ -110,6 +110,40 @@ describe('decimalWriter', () => {
     pow.mockRestore();
   });
 
+  it('writes a value of digits before the point exactly maxIntegerDigits, once rounded', () => {
+    const three = decimalWriter({ maxIntegerDigits: 3, maxFractionDigits: 0 });
+    expect(three.write(d(999n))).toBe('999');
+    expect(three.write(d(-9994n, -1))).toBe('-999');
+    expect(refusalOf(three.write, d(9995n, -1))).toStrictEqual({
+      constraint: 'MAX_INTEGER_DIGITS',
+      bound: 3,
+    });
+    expect(refusalOf(three.write, d(1n, 3))).toStrictEqual({
+      constraint: 'MAX_INTEGER_DIGITS',
+      bound: 3,
+    });
+  });
+
+  it('refuses a text longer than a string holds in its own words, before any of it is built', () => {
+    const most = 2 ** 29 - 24;
+    const longer = (length: number) =>
+      new RangeError(
+        `the text would be ${String(length)} characters long, longer than a string holds, ${String(most)}`,
+      );
+    const writer = decimalWriter();
+    expect(() => writer.write(d(1n, 1e9))).toThrow(longer(1e9 + 1));
+    expect(() => writer.write(d(1n, -1e9))).toThrow(longer(1e9 + 2));
+    expect(() => writer.write(d(-1n, -1e9))).toThrow(longer(1e9 + 3));
+    expect(() => writer.write(d(1n, most))).toThrow(longer(most + 1));
+    expect(() => writer.write(d(-1n, 2 - most))).toThrow(longer(most + 1));
+    expect(() => decimalWriter({ minFractionDigits: 3 }).write(d(1n, most - 4))).toThrow(
+      longer(most + 1),
+    );
+    // The longest a string holds is written.
+    expect(writer.write(d(1n, most - 1))).toHaveLength(most);
+    expect(writer.write(d(-1n, 3 - most))).toHaveLength(most);
+  });
+
   it('makes no writer of options out of their ranges', () => {
     for (const options of [
       { maxFractionDigits: -1 },
