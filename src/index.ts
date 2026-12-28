@@ -67,6 +67,16 @@ export {
   type FloatWriteRefusal,
   type ResolvedFloatFormatOptions,
 } from './floatFormat.js';
+export {
+  RATIONAL_READ_REFUSAL,
+  RATIONAL_WRITE_REFUSAL,
+  rationalFormat,
+  STANDARD_RATIONAL_FORMAT,
+  type RationalFormat,
+  type RationalFormatOptions,
+  type RationalReadRefusal,
+  type RationalWriteRefusal,
+} from './rationalFormat.js';
 
 // The bounds, the step and the size a format is made with, and why options make none.
 export {
