@@ -390,6 +390,9 @@ describe('the writes', () => {
       [Math.fround(3.4028234663852886e38), '3.4028235e+38'],
       [Math.fround(1.4e-45), '1e-45'],
       [16777216, '16777216'],
+      // Halfway between two spellings of eight digits, each of which reads back: the even one.
+      [1048576.25, '1048576.2'],
+      [1048576.75, '1048576.8'],
       [-0, '-0'],
     ] as const) {
       expect(format.write(value), String(value)).toBe(text);
