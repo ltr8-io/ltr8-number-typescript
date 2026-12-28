@@ -43,6 +43,18 @@ export {
   type IntegerWriteRefusal,
   type ResolvedIntegerFormatOptions,
 } from './integerFormat.js';
+export {
+  DECIMAL_READ_REFUSAL,
+  DECIMAL_WRITE_REFUSAL,
+  decimalFormat,
+  STANDARD_DECIMAL_FORMAT,
+  type DecimalBound,
+  type DecimalFormat,
+  type DecimalFormatOptions,
+  type DecimalReadRefusal,
+  type DecimalWriteRefusal,
+  type ResolvedDecimalFormatOptions,
+} from './decimalFormat.js';
 
 // The bounds, the step and the size a format is made with, and why options make none.
 export {
