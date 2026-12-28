@@ -5,6 +5,7 @@ import {
   DECIMAL_READ_REFUSAL,
   DECIMAL_WRITE_REFUSAL,
   decimalFormat,
+  decimalWriter,
   FLOAT_READ_REFUSAL,
   FLOAT_WRITE_REFUSAL,
   floatFormat,
@@ -13,6 +14,7 @@ import {
   integerFormat,
   JSON_NUMBER_GRAMMAR,
   NumberConstraintError,
+  numberGrammar,
   NumberLimitError,
   numberOptionViolations,
   NumberSyntaxError,
@@ -989,6 +991,89 @@ describe('the options', () => {
       new TypeError('refuseOverflow must be a boolean'),
     );
     expect(() => integerFormat(null as never)).toThrow(new TypeError('options must be an object'));
+  });
+
+  it('refuse an option the format does not take, and pass over one given as undefined', () => {
+    const size = { bits: 8, signed: true };
+    // The README: "`number`, `scan`, `rational` and `complex` take no size"; a width is the float
+    // format's alone; and a name no format has is no option of any.
+    for (const make of [
+      () => rationalFormat({ size } as never),
+      () => complexFormat({ size } as never),
+      () => numberGrammar({ size } as never),
+      () => integerFormat({ width: 'BINARY32' } as never),
+      () => decimalFormat({ width: 'BINARY32' } as never),
+      () => floatFormat({ allowIntegralDecimals: true } as never),
+      () => rationalFormat({ min: d(0n) } as never),
+      () => integerFormat({ refuseOverflow: true } as never),
+      () => decimalWriter({ size } as never),
+      () => floatFormat({ maxLenght: 5 } as never),
+    ]) {
+      expect(make).toThrow(TypeError);
+    }
+    expect(() => complexFormat({ size } as never)).toThrow(
+      new TypeError('size is no option of this format'),
+    );
+    // A size is the float's and the decimal's, which read as with none (The size of an integer).
+    expect(floatFormat({ size }).read('300')).toBe(300);
+    expect(decimalFormat({ size }).isValid('300')).toBe(true);
+    expect(rationalFormat({ size: undefined } as never).isValid('1/2')).toBe(true);
+    expect(integerFormat({ width: undefined } as never).read('7')).toBe(7n);
+  });
+
+  it('name the grammar and the writer in the refusal of an option they do not take', () => {
+    expect(() => numberGrammar({ size: { bits: 8, signed: true } } as never)).toThrow(
+      new TypeError('size is no option of this grammar'),
+    );
+    expect(() => decimalWriter({ width: 'BINARY32' } as never)).toThrow(
+      new TypeError('width is no option of this writer'),
+    );
+  });
+
+  it('refuse an option they do not take at its default value too', () => {
+    expect(() => floatFormat({ ...integerFormat().options })).toThrow(
+      new TypeError('allowIntegralDecimals is no option of this format'),
+    );
+    expect(() => floatFormat({ allowIntegralDecimals: false } as never)).toThrow(TypeError);
+    expect(floatFormat({ ...floatFormat().options }).read('1.5')).toBe(1.5);
+  });
+
+  it('look for an own enumerable option alone, and not one inherited or not enumerable', () => {
+    // An inherited name no format has is not looked for: the format is made.
+    const inherited = Object.create({ bogus: 1 }) as object;
+    expect(rationalFormat(inherited as never).isValid('1/2')).toBe(true);
+    // Nor is an own one that is not enumerable.
+    const hidden = Object.defineProperty({}, 'bogus', { value: 1, enumerable: false });
+    expect(complexFormat(hidden as never).isValid('1+2i')).toBe(true);
+    // A class instance whose getter of a size is on its prototype: a rational takes no size, and
+    // the getter is not looked for, so the format is made and the getter is never called.
+    let calls = 0;
+    class Options {
+      get size() {
+        calls += 1;
+        return { bits: 8, signed: true };
+      }
+    }
+    expect(rationalFormat(new Options() as never).isValid('1/2')).toBe(true);
+    expect(calls).toBe(0);
+    // An own enumerable one is refused, whatever its prototype.
+    const own = Object.assign(Object.create({ bogus: 1 }) as object, { bogus: 2 });
+    expect(() => rationalFormat(own as never)).toThrow(
+      new TypeError('bogus is no option of this format'),
+    );
+  });
+
+  it('read an option they do not take once, and judge it by its one answer', () => {
+    // A getter that answers undefined and then a value: read once, the option is not given.
+    let calls = 0;
+    const options = {
+      get bogus() {
+        calls += 1;
+        return calls === 1 ? undefined : 1;
+      },
+    };
+    expect(integerFormat(options as never).read('7')).toBe(7n);
+    expect(calls).toBe(1);
   });
 
   it('of a float judge the bounds as rounded to its width', () => {

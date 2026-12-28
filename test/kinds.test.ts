@@ -57,10 +57,16 @@ type Read =
   | 'decimal';
 
 function reads(options: object = {}): Readonly<Record<Read, Entry>> {
-  const integers = integerFormat(options);
-  const doubles = floatFormat(options);
-  const singles = floatFormat({ ...options, width: 'BINARY32' });
-  const decimals = decimalFormat(options);
+  // `allowIntegralDecimals` is the integer format's alone, `refuseOverflow` the float format's,
+  // and a format refuses an option it does not take.
+  const given = options as Record<string, boolean>;
+  const { allowIntegralDecimals, refuseOverflow, ...others } = given;
+  const integral = allowIntegralDecimals === undefined ? {} : { allowIntegralDecimals };
+  const overflow = refuseOverflow === undefined ? {} : { refuseOverflow };
+  const integers = integerFormat({ ...others, ...integral });
+  const doubles = floatFormat({ ...others, ...overflow });
+  const singles = floatFormat({ ...others, ...overflow, width: 'BINARY32' });
+  const decimals = decimalFormat(others);
   return {
     safeInteger: {
       read: integers.readSafeInteger,

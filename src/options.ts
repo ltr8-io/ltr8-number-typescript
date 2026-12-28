@@ -110,20 +110,31 @@ const MOST_DIGITS = 1024;
 
 /**
  * Each of `names` read once from `options`, into a plain object the caller judges and keeps: a
- * getter is called once, and the object given is not read again.
+ * getter is called once, and the object given is not read again. An own enumerable property of
+ * another name is an option `of` does not take, and makes none, unless it is `undefined`, as an
+ * option not given is: a size given to `rationalFormat`, a `width` to `integerFormat`, a name no
+ * format has. Its value is read once. A property of another name that is inherited, not
+ * enumerable or keyed by a symbol is not looked for, as `Object.keys` does not list it.
  *
- * @throws TypeError if `options` is not an object
+ * @throws TypeError if `options` is not an object, or it gives an option not among `names`
  */
 export function copied(
   options: unknown,
   names: readonly string[],
+  of: 'format' | 'grammar' | 'writer' = 'format',
 ): Readonly<Record<string, unknown>> {
   if (typeof options !== 'object' || options === null) {
     throw new TypeError('options must be an object');
   }
+  const given = options as Readonly<Record<string, unknown>>;
   const copy: Record<string, unknown> = {};
   for (const name of names) {
-    copy[name] = (options as Readonly<Record<string, unknown>>)[name];
+    copy[name] = given[name];
+  }
+  for (const name of Object.keys(given)) {
+    if (!names.includes(name) && given[name] !== undefined) {
+      throw new TypeError(`${name} is no option of this ${of}`);
+    }
   }
   return copy;
 }

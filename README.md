@@ -127,7 +127,14 @@ integerFormat({ size: { bits: 8, signed: false } }).tryRead('256'); // undefined
 ```
 
 Options that cannot hold together make no format: a `RangeError`, with a message that says which.
-`numberOptionViolations(options)` answers the same as a list, without making a format.
+`numberOptionViolations(options)` answers the same of the bounds, the size and the width as a list,
+without making a format. An own enumerable property the format does not take makes none either,
+a `TypeError`: a `width` given to `integerFormat`, a size to `rationalFormat`, a name no format
+has. The same holds of `numberGrammar` and `decimalWriter`. It throws at its default value too, so
+the options of one format are no options of another: `floatFormat({ ...integerFormat().options })`
+throws, for `allowIntegralDecimals`. One given as `undefined` is not given, and a property that is
+inherited, not enumerable or keyed by a symbol is not looked for. A size given to `floatFormat` or
+`decimalFormat` is theirs, and they read as with none.
 
 A grammar takes a text apart into its form, the parts as they are written, and the value is read
 from the form:

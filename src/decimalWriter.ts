@@ -96,17 +96,16 @@ function digitsGiven(
  * Makes a writer of an exact decimal to places. Each option is read once, into a copy that the
  * writer judges, keeps and states.
  *
- * @throws TypeError if `options` is not an object, a count is not a number, or `rounding` is not a
- *   string
+ * @throws TypeError if `options` is not an object, gives an option the writer does not take, a
+ *   count is not a number, or `rounding` is not a string
  * @throws RangeError if a count is out of its range, or `rounding` names no rule
  */
 export function decimalWriter(options: DecimalWriterOptions = {}): DecimalWriter {
-  const copy = copied(options, [
-    'maxFractionDigits',
-    'minFractionDigits',
-    'rounding',
-    'maxIntegerDigits',
-  ]);
+  const copy = copied(
+    options,
+    ['maxFractionDigits', 'minFractionDigits', 'rounding', 'maxIntegerDigits'],
+    'writer',
+  );
   const maxFractionDigits = digitsGiven(
     'maxFractionDigits',
     copy.maxFractionDigits,
