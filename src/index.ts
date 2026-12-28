@@ -55,6 +55,18 @@ export {
   type DecimalWriteRefusal,
   type ResolvedDecimalFormatOptions,
 } from './decimalFormat.js';
+export {
+  FLOAT_READ_REFUSAL,
+  FLOAT_WRITE_REFUSAL,
+  floatFormat,
+  STANDARD_FLOAT_FORMAT,
+  type FloatFormat,
+  type FloatFormatOptions,
+  type FloatReadRefusal,
+  type FloatWidth,
+  type FloatWriteRefusal,
+  type ResolvedFloatFormatOptions,
+} from './floatFormat.js';
 
 // The bounds, the step and the size a format is made with, and why options make none.
 export {
