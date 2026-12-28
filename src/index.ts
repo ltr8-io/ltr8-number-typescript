@@ -77,6 +77,16 @@ export {
   type RationalReadRefusal,
   type RationalWriteRefusal,
 } from './rationalFormat.js';
+export {
+  COMPLEX_READ_REFUSAL,
+  COMPLEX_WRITE_REFUSAL,
+  complexFormat,
+  STANDARD_COMPLEX_FORMAT,
+  type ComplexFormat,
+  type ComplexFormatOptions,
+  type ComplexReadRefusal,
+  type ComplexWriteRefusal,
+} from './complexFormat.js';
 
 // The bounds, the step and the size a format is made with, and why options make none.
 export {
