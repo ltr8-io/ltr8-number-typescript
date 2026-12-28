@@ -165,11 +165,13 @@ format writes no text it would not read, and what it writes reads back to the sa
 A text the format would refuse is refused, with the error the read would give: `MAX_LENGTH` of a
 text longer than `maxLength`, with the count of the text it would have written, and a bound of a
 value outside it. A plain decimal too long for any format is refused for its length without its
-digits written out. `writeString(text)` writes a text as given, where the read reads it.
+digits written out, and a `bigint` of more digits than any format admits has them counted without
+being written. `writeString(text)` writes a text as given, where the read reads it.
 
 A check, `isWritable`, `isWritableParts`, `isWritableString` and `isWritableSafeInteger`, answers
 `false` for what is no value of its type, and never throws for the value it is given, but what the
-caller's own code throws. A write of the same throws a `TypeError`. A check and a write read the
+caller's own code throws. A write of the same throws a `TypeError`: a rational of a denominator of 0
+or below is no rational, and its write throws one too. A check and a write read the
 value once, field by field, into a copy, and judge and spell the copy.
 
 `decimalWriter(options)` writes an exact decimal to a number of places, plain and never with an
@@ -194,8 +196,11 @@ It refuses a value past `maxIntegerDigits` with a `NumberConstraintError` of
 `MAX_INTEGER_DIGITS`, whose `bound` is the option. It takes an exact decimal and no `number`: a
 caller with a float converts it through its shortest text first, `decimalFromNumber`. A value of
 any exponent is answered without a power of ten of it built, but with no `maxIntegerDigits` the
-text of a vast positive exponent is written out whole, and one longer than a string holds is the
-host's `RangeError`.
+text of a vast positive exponent is written out whole, and with no `maxFractionDigits` that of a
+vast negative exponent is too. A text longer than a string holds, 2^29 - 24 characters in V8, is
+refused with a `RangeError` before any of it is built, whose message gives its length and that
+figure. A host whose strings hold more is refused the same, so that every host writes the same
+texts.
 
 ## A float
 

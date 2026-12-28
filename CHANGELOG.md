@@ -75,9 +75,10 @@ What it gains:
 What changed:
 
 - A special value whole, where the format reads no special value, is refused as `NAN` or
-  `INFINITY` at 0, and no longer as `CHARACTER` at its point. One the format reads, read to a type
-  that holds none, is still `SPECIAL_VALUE`. A NaN under any bound or step of a float is refused as
-  `NAN` at 0.
+  `INFINITY` at 0, and no longer as `CHARACTER` at its point. So is a scan of a text that opens
+  with one, `.nan+1` or `.inf5`, which 1.0.0 refused as `CHARACTER` at 0. One the format reads, read
+  to a type that holds none, is still `SPECIAL_VALUE`. A NaN under any bound or step of a float is
+  refused as `NAN` at 0.
 - A float format that reads no infinity, which is every one without `allowSpecialValues`, refuses
   a finite text that rounds to an infinity as `REFUSE_OVERFLOW`, as `refuseOverflow` does. 1.0.0
   read `1e999` as `Infinity` unless `refuseOverflow` was given. A hexadecimal float that rounds to
