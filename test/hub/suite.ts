@@ -136,7 +136,7 @@
  * 34. A `cause` that is a refusal of the library is held as the refusal is, in turn; any other
  *    fails.
  * 35. `readsText: false` admits a case of the empty text, which no read is asked: `more` judges
- *    it, and a format of no `more` is a fault.
+ *    it, and a format of no `more` is a fault. No refusal's field is planted in such a case.
  * 36. `optionsRefusal` may be unset where no format of the listing states an option.
  * 37. `optionsRefusedBy` names the export that refuses a case's options in place of the factory;
  *    the adapter's make calls it through {@link recorded}.
@@ -168,6 +168,10 @@
  *    constraint's included. No altered text is asked.
  * 49. A writer's reason whose README row begins `no case:` needs no `uncased` entry; the notes
  *    name it.
+ * 50. `valueTexts` names the strings of a case's value that are text a caller gave, a key of it
+ *    among them, which alone a write's refusal is held not to hold; each it names must be a
+ *    string or a key of the value. The notes name each string it sets aside, sorted, with the
+ *    cases that hold it: the first 40, and how many more.
  *
  * The README's tables of reasons are held per format only where each names its formats in an Of
  * column; the reasons tables of ltr8-datetime, ltr8-http, ltr8-internet, ltr8-bytes, ltr8-number
@@ -182,7 +186,8 @@
  * message that writes a string of the value, or the text, where that string is the decimal text
  * of a figure the refusal carries as data, its `bound` or its `count`, or of the bound the
  * README's row states for its limit or its length: the message may write its bound. The string
- * must equal that text whole: `12` does not set aside `120345`.
+ * must equal that text whole: `12` does not set aside `120345`. Nor does it hold a write's
+ * refusal not to hold a key of the value, where the adapter states no `valueTexts` naming it.
  */
 
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -582,6 +587,13 @@ export interface FormatAdapter {
   readonly optionDefault?: (option: string) => number | undefined;
   /** What else a case asks of the library beside its format, each difference a string. */
   readonly more?: (c: HubCase) => readonly string[];
+  /**
+   * The strings of the case's value that are text a caller gave, which a write's refusal must not
+   * hold, a key of the value among them; unset, every string of the value and none of its keys.
+   * A value holds fixed names beside them, such as a `kind`, which a refusal's own words may
+   * hold. It can only narrow: a string it states that is no string or key of the value is a fault.
+   */
+  readonly valueTexts?: (c: HubCase) => readonly string[];
   /**
    * The functions of the package the adapter calls through {@link recorded} for a case, by their
    * names, of every case's shape, one refused for its options among them: those {@link more}
@@ -3938,6 +3950,27 @@ function boundFigures(hub: Hub, c: HubCase, port: PortRefusal): ReadonlySet<stri
   return out;
 }
 
+/** How many of the strings `valueTexts` sets aside the notes name, in their order. */
+const VALUE_TEXTS_SHOWN = 40;
+
+/** Each string a value holds, its keys among them, each once. */
+function textsOf(value: Json): readonly string[] {
+  const out = new Set<string>(stringsOf(value));
+  const keys = (one: Json): void => {
+    if (typeof one !== 'object') return;
+    if (Array.isArray(one)) {
+      for (const member of one as readonly Json[]) keys(member);
+      return;
+    }
+    for (const [key, held] of Object.entries(one as Readonly<Record<string, Json>>)) {
+      out.add(key);
+      keys(held);
+    }
+  };
+  keys(value);
+  return [...out];
+}
+
 /** Each string a value holds: itself, or each of its members' and fields', keys aside. */
 function stringsOf(value: Json): readonly string[] {
   if (typeof value === 'string') return [value];
@@ -4271,8 +4304,21 @@ function judgeWrite(
     }
     // The refusal of a write of a value holds nothing of what it was given, as a read's holds
     // nothing of its text: no string of the value, and not the text it would have written.
+    // Of them, only the text a caller gave, where the adapter states it.
+    const strings = stringsOf(fields);
+    const given = fa.valueTexts?.(c);
+    const own = textsOf(c.value ?? c.accepted ?? fields);
+    for (const one of given ?? []) {
+      if (!own.includes(one)) {
+        out.push(
+          `${name}: valueTexts states ${JSON.stringify(one)}, no string or key of the value`,
+        );
+      }
+    }
+    const texts =
+      given === undefined ? strings : textsOf(fields).filter((one) => given.includes(one));
     const wholes = [
-      ...stringsOf(fields).map((one) => ({ text: one, as: 'a string of the value' })),
+      ...texts.map((one) => ({ text: one, as: 'a string of the value' })),
       ...(c.written === undefined ? [] : [{ text: c.written, as: 'the text written' }]),
     ];
     out.push(
@@ -5692,9 +5738,35 @@ export function adapterNotes(hub: Hub): readonly string[] {
           `${of}: its standard, ${fa.standard.name}, is made over the export ${fa.standard.of}`,
         );
       }
+      if (fa.valueTexts !== undefined) {
+        // Each string set aside, by the cases that hold it, so that a wrong claim is seen.
+        const valueTexts = fa.valueTexts;
+        const aside = new Map<string, number>();
+        for (const one of all) {
+          if (one.format !== name || (one.value ?? one.accepted) === undefined) continue;
+          const given = valueTexts(one);
+          for (const text of textsOf(one.value ?? one.accepted ?? [])) {
+            if (!given.includes(text)) aside.set(text, (aside.get(text) ?? 0) + 1);
+          }
+        }
+        const named = [...aside.keys()].sort();
+        const shown = named.slice(0, VALUE_TEXTS_SHOWN).map((text) => {
+          const cases = aside.get(text) ?? 0;
+          return `${JSON.stringify(text)} (${String(cases)} ${cases === 1 ? 'case' : 'cases'})`;
+        });
+        const rest = named.length - shown.length;
+        out.push(
+          `${of}: valueTexts sets aside ${String(named.length)} strings of its cases' values, ` +
+            `keys among them, as no text a caller gave: ${shown.length === 0 ? 'none' : shown.join(', ')}` +
+            (rest > 0
+              ? `, and ${String(rest)} more, past the first ${String(VALUE_TEXTS_SHOWN)}`
+              : ''),
+        );
+      }
       if (format?.readsText === false) {
         out.push(
-          `${of}: reads no text; a case of the empty text is judged by the adapter's more alone`,
+          `${of}: reads no text; a case of the empty text is judged by the adapter's more alone, ` +
+            "and no refusal's field is planted in it",
         );
       }
       const onValueOf = format?.constraints.some((one) => !onTextConstraint(format, one)) === true;
@@ -6411,9 +6483,13 @@ export function refusalFieldsProof(hub: Hub, adapter: Adapter, format: string): 
   const fa = adapter.formats[format];
   if (fa === undefined) return [`${format} is of no format of the adapter`];
   const limits = limitNames(hub, format);
+  const listed = hub.formats[format];
+  // A case of the empty text of a format that reads none is asked of `more` alone, which no
+  // plant reaches.
   const judged = (o: HubCase): boolean =>
     o.format === format &&
     o.input !== undefined &&
+    (listed === undefined || !textless(listed, o)) &&
     marksOf(hub, adapter, o).skipping.length === 0 &&
     adapter.differences?.[o.id] === undefined;
   const all = hub.suite.files.flatMap((file) => file.cases);

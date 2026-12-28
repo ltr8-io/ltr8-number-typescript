@@ -4161,6 +4161,28 @@ describe('the round of 2026-12-29, the nits', () => {
   });
 });
 
+describe("a refusal's fields planted, of a format that reads no text", () => {
+  it('plants none in a case of the empty text, which no read is asked', () => {
+    const blank = { id: 'blanks.1', format: 'flag', input: '', refused: { reason: 'WORD' } };
+    const adapter: Adapter = {
+      ...ADAPTER,
+      formats: {
+        ...ADAPTER.formats,
+        flag: {
+          ...FLAG,
+          listing: { ...FLAG.listing, readsText: false },
+          more: () => [],
+          moreRequired: () => [],
+        },
+      },
+    };
+    const root = hubOf(README, { ...FAMILIES, flags: [], blanks: [blank] });
+    const hub = openHub(adapter, join(root, 'conformance', 'cases'));
+    if ('faults' in hub) throw new Error(hub.faults.map((f) => f.fault).join('; '));
+    expect(refusalFieldsProof(hub, adapter, 'flag')).toEqual([]);
+  });
+});
+
 describe('a format that reads no text, of a case of the empty text', () => {
   const blank = { id: 'blanks.1', format: 'flag', input: '', accepted: true, written: 'on' };
   const textless = (more: Partial<FormatAdapter>) => {
@@ -4205,7 +4227,8 @@ describe('a format that reads no text, of a case of the empty text', () => {
       'flagFormat reads no text, and the adapter has no more to judge the case',
     );
     expect(adapterNotes(none.hub)).toContain(
-      "flag: reads no text; a case of the empty text is judged by the adapter's more alone",
+      "flag: reads no text; a case of the empty text is judged by the adapter's more alone, " +
+        "and no refusal's field is planted in it",
     );
   });
 });
@@ -4856,5 +4879,233 @@ describe("a write's refusal of a value under a constraint", () => {
       detail: 'words',
     });
     expect(words).toContain("tenthsFormat.read(string)'s refusal detail holds the whole text");
+  });
+});
+
+describe("each figure a refusal's message may write, which a string of the value is", () => {
+  // A test hub: wide has the limits WIDTH, of 100 to 999, and OTHER, of 777, and its max_length
+  // a default of 100 and a ceiling of 800, so that each figure is of three digits.
+  const limits = '| `RANGE` | `tenths` | a count in a signed 32-bit integer | 2^31 - 1 |';
+  const reasons = '| `EMPTY` | `tenths`, `tag`, `wide` | no character |';
+  const lengths = '| `wide` | 8 | 64 |';
+  for (const row of [limits, reasons, lengths]) {
+    if (!README.includes(row)) throw new Error(`the README has no row ${row}`);
+  }
+  const readme = README.replace(
+    limits,
+    `${limits}\n| \`WIDTH\` | \`wide\` | a width in this range | 100 to 999 |` +
+      `\n| \`OTHER\` | \`wide\` | another width | 777 |`,
+  )
+    .replace(
+      reasons,
+      `${reasons}\n| \`WIDTH\` | \`wide\` | a width out of its range |` +
+        `\n| \`OTHER\` | \`wide\` | another width |`,
+    )
+    .replace(lengths, '| `wide` | 100 | 800 |');
+  const WIDTH = { reason: 'WIDTH' } as const;
+  const LENGTH = { constraint: 'max_length', count: 3 } as const;
+  const CASES: readonly { digits: string; kind?: string; refused: Raw['refused'] }[] = [
+    { digits: '4242', refused: { constraint: 'max_length', count: 4242 } },
+    { digits: '5151', refused: WIDTH },
+    { digits: '100', refused: WIDTH },
+    { digits: '999', refused: WIDTH },
+    { digits: '777', refused: WIDTH },
+    { digits: '800', refused: LENGTH },
+    { digits: '100', refused: LENGTH },
+    { digits: DIGITS_66, refused: WIDTH },
+    { digits: '4321', kind: 'name', refused: WIDTH },
+  ];
+  const families = {
+    ...FAMILIES,
+    wides: family('wides', 'wide', [
+      ...WIDES,
+      ...CASES.map(({ digits, kind, refused }) => ({
+        value: kind === undefined ? { digits } : { kind, digits },
+        refused,
+      })),
+    ]),
+  };
+  interface Thrown {
+    readonly refused: Refused;
+    readonly count?: number;
+    readonly bound?: number | bigint;
+    readonly message: string;
+    readonly cause?: Thrown;
+  }
+  const made = (thrown: Thrown, caller: boolean): ToyError => {
+    const out = new ToyError(thrown.refused, caller ? 'write' : undefined);
+    for (const figure of ['count', 'bound'] as const) {
+      const held = thrown[figure];
+      if (held !== undefined) Object.defineProperty(out, figure, { value: held, enumerable: true });
+    }
+    if (thrown.cause !== undefined) {
+      Object.defineProperty(out, 'cause', { value: made(thrown.cause, false) });
+    }
+    return Object.assign(out, { message: thrown.message });
+  };
+  /** The faults of the case `at` of CASES, its write of its value throwing `thrown`. */
+  const opened = (at: number, thrown: Thrown, more: Partial<FormatAdapter> = {}): Hub => {
+    const planted = plantedAdapter(ADAPTER, 'wide', (format, caller) =>
+      withMember(format, 'write', (original) => (held: unknown) => {
+        if ((held as { digits: string }).digits !== CASES[at - 1]?.digits) return original(held);
+        throw made(thrown, caller);
+      }),
+    );
+    const wide = planted.formats.wide;
+    if (wide === undefined) throw new Error('no wide');
+    const reasonsOf = { ...wide.listing.reasons, WIDTH: false, OTHER: false };
+    const adapter: Adapter = {
+      ...planted,
+      formats: {
+        ...planted.formats,
+        wide: { ...wide, listing: { ...wide.listing, reasons: reasonsOf }, ...more },
+      },
+    };
+    const hub = openHub(adapter, join(hubOf(readme, families), 'conformance', 'cases'));
+    if ('faults' in hub) throw new Error(hub.faults.map((f) => f.fault).join('; '));
+    return hub;
+  };
+  /** The faults of the case `at` of CASES, its write of its value throwing `thrown`. */
+  const judged = (at: number, thrown: Thrown, more: Partial<FormatAdapter> = {}): string => {
+    const hub = opened(at, thrown, more);
+    return judgeCase(hub, byId(`wides.${String(WIDES.length + at)}`, hub)).join('\n');
+  };
+  const limit = (bound?: number | bigint) => ({
+    refused: { kind: 'limit', name: 'WIDTH' } as const,
+    ...(bound === undefined ? {} : { bound }),
+  });
+  const length = (count: number) => ({
+    refused: { kind: 'constraint', name: 'MAX_LENGTH' } as const,
+    count,
+    bound: 100,
+  });
+  const fault = (what = 'message') =>
+    `wideFormat.write's refusal ${what} holds a string of the value`;
+
+  it('sets aside its count', () => {
+    expect(judged(1, { ...length(4242), message: 'a length of 4242, past 100' })).toBe('');
+  });
+
+  it('sets aside its bound', () => {
+    expect(judged(2, { ...limit(5151), message: 'past 5151' })).toBe('');
+  });
+
+  it("sets aside each end of the README's bound of its limit, and not another limit's", () => {
+    const message = 'out of 100 to 999, which is not 777';
+    expect(judged(3, { ...limit(), message })).toBe('');
+    expect(judged(4, { ...limit(), message })).toBe('');
+    expect(judged(5, { ...limit(), message })).toContain(fault());
+  });
+
+  it("sets aside the README's ceiling of its length", () => {
+    const message = 'longer than 100, which may be raised to 800';
+    expect(judged(6, { ...length(3), message })).toBe('');
+  });
+
+  it("sets aside the README's bound of its length, which a cause carries not", () => {
+    // The cause carries no figure: only the README's default of 100 sets the value aside.
+    const cause = {
+      refused: { kind: 'constraint', name: 'MAX_LENGTH' },
+      message: 'past 100',
+    } as const;
+    expect(judged(7, { ...length(3), message: 'too long', cause })).toBe('');
+    // The same cause, of a reason and no length, holds the value.
+    const digit = { ...cause, refused: { kind: 'syntax', name: 'DIGIT' } } as const;
+    expect(judged(7, { ...length(3), message: 'too long', cause: digit })).toContain(
+      "wideFormat.write's cause's refusal message holds a string of the value",
+    );
+  });
+
+  it("holds only the text a caller gave of a value, where the adapter's valueTexts states it", () => {
+    // wides.9's value is {kind: 'name', digits: '4321'}: its kind is a fixed name, which the
+    // refusal's own words hold.
+    const digits = {
+      valueTexts: (c: HubCase) => {
+        const held = (c.value ?? c.accepted) as { digits?: string } | undefined;
+        return held?.digits === undefined ? [] : [held.digits];
+      },
+    };
+    const named = { ...limit(), message: 'the host name is too wide' };
+    expect(judged(9, named, digits)).toBe('');
+    expect(judged(9, named)).toContain(fault());
+    // The text a caller gave is held either way.
+    const told = { ...limit(), message: 'the host name 4321 is too wide' };
+    expect(judged(9, told, digits)).toContain(fault());
+    expect(judged(9, told)).toContain(fault());
+    // A key of the value it names is held, and a text that is no string or key of it is a fault.
+    const keyed = { ...limit(), message: 'its kind is too wide' };
+    expect(judged(9, keyed, digits)).toBe('');
+    // Unset, no key of the value is held, as the header states.
+    expect(judged(9, keyed)).toBe('');
+    const kind = judged(9, keyed, { valueTexts: () => ['kind'] });
+    expect(kind).toContain(fault());
+    expect(kind).not.toContain('valueTexts states');
+    expect(judged(9, named, { valueTexts: () => ['nope'] })).toContain(
+      'wideFormat.write: valueTexts states "nope", no string or key of the value',
+    );
+    // The notes name each string set aside, with the cases that hold it: the key digits of the
+    // five values wide reads and the nine it writes, and the key kind of wides.9 and its name.
+    const asideOf = (more: Partial<FormatAdapter>) =>
+      adapterNotes(opened(9, named, more)).filter((n) => n.includes('valueTexts'));
+    const head = 'wide: valueTexts sets aside';
+    const tail = "strings of its cases' values, keys among them, as no text a caller gave:";
+    expect(asideOf(digits)).toEqual([
+      `${head} 3 ${tail} "digits" (14 cases), "kind" (1 case), "name" (1 case)`,
+    ]);
+    // A claim that no string is a caller's shows every string of the value.
+    expect(asideOf({ valueTexts: () => [] })).toEqual([
+      `${head} 14 ${tail} "100" (2 cases), "${DIGITS_66}" (2 cases), "12" (1 case), ` +
+        '"4242" (1 case), "4321" (1 case), "5151" (1 case), "777" (1 case), "800" (1 case), ' +
+        '"99000" (1 case), "999" (1 case), "9999999000" (2 cases), "digits" (14 cases), ' +
+        '"kind" (1 case), "name" (1 case)',
+    ]);
+  });
+
+  it('names the first 40 strings valueTexts sets aside, and how many more', () => {
+    const many = Array.from({ length: 45 }, (_, k) => String(1000 + k));
+    const root = hubOf(README, {
+      ...FAMILIES,
+      many: family(
+        'many',
+        'wide',
+        many.map((digits) => ({ value: { digits }, written: digits })),
+      ),
+    });
+    const adapter: Adapter = {
+      ...ADAPTER,
+      formats: { ...ADAPTER.formats, wide: { ...WIDE, valueTexts: () => [] } },
+    };
+    const hub = openHub(adapter, join(root, 'conformance', 'cases'));
+    if ('faults' in hub) throw new Error(hub.faults.map((f) => f.fault).join('; '));
+    const note = adapterNotes(hub).find((n) => n.includes('valueTexts')) ?? '';
+    // Wide's own values hold four strings and the key digits; the 45 add one each.
+    expect(note).toContain("wide: valueTexts sets aside 50 strings of its cases' values");
+    expect(note).toContain('"1000" (1 case), ');
+    expect(note).not.toContain('"digits"');
+    expect(note.endsWith(', and 10 more, past the first 40')).toBe(true);
+    expect(note.match(/\(\d+ cases?\)/gu)?.length).toBe(40);
+  });
+
+  it('sets aside a figure held past what a number holds exactly, as its decimal text', () => {
+    expect(judged(8, { ...limit(BigInt(DIGITS_66)), message: `past ${DIGITS_66}` })).toBe('');
+  });
+});
+
+describe("a read's refusal under a constraint, whose message is the same for every text", () => {
+  it('may hold the text, as it does not change with it', () => {
+    // wides.5 reads 9999999k and is refused for max; its message here holds the text whole.
+    const fixed = plantedAdapter(ADAPTER, 'wide', (made) =>
+      withMember(made, 'read', (original) => (...args: unknown[]) => {
+        try {
+          return original(...args);
+        } catch (thrown) {
+          if (thrown instanceof ToyError && thrown.refused.kind === 'constraint') {
+            throw Object.assign(thrown, { message: 'nothing past 5, as in 9999999k' });
+          }
+          throw thrown;
+        }
+      }),
+    );
+    expect(judgeCase({ ...HUB, adapter: fixed }, byId('wides.5')).join('\n')).toBe('');
   });
 });
