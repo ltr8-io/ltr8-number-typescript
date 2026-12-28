@@ -92,8 +92,10 @@ totals over the suite are held to exact figures, which change with the pin. It f
 `.references/hubs/`, or beside this repository. **A hub that is not found reads green**: its cases
 skip unless `LTR8_REQUIRE_HUB_VECTORS` is set, as CI and the release set it. The commit is pinned in
 `scripts/fetch-references.sh`, and moving it is a change like any other. The script writes the
-commit it checked out to `PIN` beside the cases; the adapter states the same commit as `pin`, and
-the reader faults a checkout at another, and one with no `PIN` where the hub is required.
+commit it checked out to `PIN` at the checkout's root, beside `conformance/`; the adapter states
+the same commit as `pin`, and the reader faults a checkout at another, and one with no `PIN` where
+the hub is required. It fetches the hub's `docs/differences.md` too, which holds this port's
+entry.
 
 Packing builds first (`prepack`), so an archive made by `npm pack` or any publish holds the source
 at hand, never a `dist/` left from an earlier build.
@@ -284,7 +286,9 @@ Each is easy to break silently; the test that holds it is named.
   `docs/differences.md` lists. The README holds such a port to the binary32 nearest the binary64
   nearest the text, and its bounds rounded so; the 58 cases where that is not the answer stated are
   the adapter's differences, and `test/hub/twice.test.ts` works the list out from the cases and
-  holds the port's read of each to it.
+  holds the port's read of each to it. `test/hub/number.test.ts` holds the sentence the
+  differences quote to the README's Allowed differences, and the port's entry to the hub's
+  `docs/differences.md`.
 - **A refusal holds nothing of the input**, safe to log: a message states the reason and the
   index, the option and the bound of one on a length, or the limit and its bound, and no character
   of the text and no value it writes; no field of an error returns the text, and no error has a

@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import * as library from '../../src/index.js';
@@ -7,7 +10,14 @@ import {
   NumberSyntaxError,
   type NumberLimit,
 } from '../../src/index.js';
-import { CallerRefusal, COUNTS, HELPERS, type Helpers, numberAdapter } from './number.js';
+import {
+  BINARY32_TWICE,
+  CallerRefusal,
+  COUNTS,
+  HELPERS,
+  type Helpers,
+  numberAdapter,
+} from './number.js';
 import {
   describeHubSuite,
   describeReaderProofs,
@@ -17,6 +27,7 @@ import {
   judgeCase,
   openHub,
   plantedAdapter,
+  REQUIRE,
   withMember,
 } from './suite.js';
 
@@ -359,4 +370,50 @@ describe.skipIf(HUB === undefined)("the README's list of limits", () => {
     }
     expect(Object.fromEntries(listed)).toEqual(LIMITS);
   });
+});
+
+/** A text as a sentence of it is compared: links as their words, no backquotes, one space. */
+function plain(text: string): string {
+  return text
+    .replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1')
+    .replace(/`/gu, '')
+    .replace(/\.\.\/\.\.\//gu, '')
+    .replace(/\s+/gu, ' ');
+}
+
+/** The section of a Markdown text under the heading `## heading`, to the next of its level. */
+function section(text: string, heading: string): string {
+  const start = text.indexOf(`\n## ${heading}\n`);
+  if (start < 0) return '';
+  const end = text.indexOf('\n## ', start + 1);
+  return text.slice(start, end < 0 ? undefined : end);
+}
+
+/** The hub's `docs/differences.md`, beside the checkout's `conformance/`, where it is there. */
+const DIFFERENCES_MD =
+  'directory' in SUITE ? join(SUITE.directory, '..', '..', 'docs', 'differences.md') : undefined;
+const HAS_DIFFERENCES_MD = DIFFERENCES_MD !== undefined && existsSync(DIFFERENCES_MD);
+
+describe.skipIf(HUB === undefined)('the 58 differences, held to the hub', () => {
+  it("quote the README's Allowed differences, sentence for sentence", () => {
+    const quoted = /"([^"]+)"/u.exec(BINARY32_TWICE)?.[1] ?? '';
+    expect(quoted).not.toBe('');
+    const readme = readFileSync(join(HUB?.directory ?? '', 'README.md'), 'utf8');
+    expect(plain(section(readme, 'Allowed differences'))).toContain(plain(quoted));
+  });
+
+  it.skipIf(!HAS_DIFFERENCES_MD && process.env[REQUIRE] === undefined)(
+    "are this port's entry in the hub's docs/differences.md, which changes an answer",
+    () => {
+      expect(HAS_DIFFERENCES_MD, `${String(DIFFERENCES_MD)} is no file`).toBe(true);
+      const entries = section(
+        readFileSync(DIFFERENCES_MD ?? '', 'utf8'),
+        'Ones that change an answer',
+      );
+      expect(plain(entries)).toContain('**The TypeScript port rounds a binary32 twice.**');
+      // The entry names the cases it is of, two of the 58.
+      expect(entries).toContain('at-a-bound.binary32.rounded.34');
+      expect(entries).toContain('at-a-bound.hex-float32.rounded.25');
+    },
+  );
 });
