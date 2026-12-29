@@ -98,6 +98,8 @@ What changed:
   text rounds to; 1.0.0 judged the exact value. The step judges the exact value still. A bound that
   rounds to an infinity makes no format. The owner, on ltr8-io/ltr8-number#93: "yes.. the Java
   reading is the right approach for every language."
+- A float's step with two bounds makes no format where no multiple of it rounds to a float within
+  the bounds as rounded, beside the greatest float of either sign too.
 - A real alone, `42`, reads as a complex of no imaginary part.
 - `floatText(Infinity)` is `.inf`, and was `+.inf`; `.inf` and `+.inf` are both read
   (ltr8-io/ltr8-number#95). Every other answer of the functions of a form and of a value is

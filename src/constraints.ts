@@ -1,4 +1,12 @@
-import { halfway, isEven, nextDown, nextUp, toWidth, type FloatWidth } from './binary.js';
+import {
+  decimalOfBinary,
+  halfway,
+  isEven,
+  nextDown,
+  nextUp,
+  toWidth,
+  type FloatWidth,
+} from './binary.js';
 import type { Decimal } from './decimal.js';
 import type { NumberConstraint } from './errors.js';
 import {
@@ -494,6 +502,8 @@ function side(
  * Whether a multiple of the step has a float of the width from `least` to `greatest`: whether one
  * lies among the exact values that round into them, from halfway below the least to halfway above
  * the greatest, each end held where a value at it rounds into them, ties going to the even float.
+ * Beside the greatest finite float of either sign the end is the point halfway to the next power of
+ * two, which is not held, since a value there rounds to the infinity.
  */
 function floatHoldsMultiple(
   least: number,
@@ -503,13 +513,24 @@ function floatHoldsMultiple(
 ): boolean {
   const below = nextDown(least, width);
   const above = nextUp(greatest, width);
-  if (!Number.isFinite(below) || !Number.isFinite(above)) {
-    // A range that reaches past the greatest float holds a multiple on that side.
-    return true;
-  }
-  const low = halfway(below, least);
-  const high = halfway(greatest, above);
-  return holdsMultiple(low, !isEven(least, width), high, !isEven(greatest, width), step);
+  const point = overflowPoint(width);
+  const [low, lowExclusive] = Number.isFinite(below)
+    ? [halfway(below, least), !isEven(least, width)]
+    : [{ unscaled: -point.unscaled, exponent: point.exponent }, true];
+  const [high, highExclusive] = Number.isFinite(above)
+    ? [halfway(greatest, above), !isEven(greatest, width)]
+    : [point, true];
+  return holdsMultiple(low, lowExclusive, high, highExclusive, step);
+}
+
+/**
+ * The least value that rounds to the infinity of the width: halfway from the greatest finite float
+ * to the next power of two, 2^1024 - 2^970 of a binary64 and 2^128 - 2^103 of a binary32.
+ */
+function overflowPoint(width: FloatWidth): Exact {
+  return width === 'BINARY64'
+    ? decimalOfBinary((1n << 54n) - 1n, 970n)
+    : decimalOfBinary((1n << 25n) - 1n, 103n);
 }
 
 /**
