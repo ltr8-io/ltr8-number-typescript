@@ -1108,6 +1108,84 @@ describe('the options', () => {
     expect(() => numberOptionViolations({ width: 'BINARY16' } as never)).toThrow(RangeError);
   });
 
+  // Beside the greatest finite float the values that round into the bounds end at the point
+  // halfway to the next power of two, which rounds to the infinity: 2^1024 - 2^970 of a binary64
+  // and 2^128 - 2^103 of a binary32, of either sign.
+  describe('of a float judge a step beside the greatest float', () => {
+    const binary32 = d(34028234663852886n, 22);
+    const binary64 = d(17976931348623157n, 292);
+    const negative = (value: Decimal): Decimal => ({ ...value, unscaled: -value.unscaled });
+
+    it.each([
+      ['BINARY32', negative(binary32), negative(binary32), d(8n, 39)],
+      ['BINARY32', binary32, binary32, d(9n, 38)],
+      ['BINARY32', d(34028230607370965n, 22), binary32, d(28n, 130)],
+      ['BINARY64', binary64, binary64, d(1n, 308)],
+      ['BINARY64', negative(binary64), negative(binary64), d(1n, 308)],
+      ['BINARY64', negative(binary64), d(-17976931348623155n, 292), d(1n, 308)],
+    ] as const)('and make no format of %s from %o to %o by %o', (width, min, max, multipleOf) => {
+      const options = { width, min, max, multipleOf };
+      expect(numberOptionViolations(options)).toMatchObject([
+        { rule: 'CONFLICT', option: 'multipleOf', other: 'min' },
+      ]);
+      expect(() => floatFormat(options)).toThrow(RangeError);
+    });
+
+    // Each with a text that is a multiple of the step and whose float is within the bounds.
+    it.each([
+      ['BINARY32', negative(binary32), negative(binary32), binary32, '-3.4028234663852886e38'],
+      ['BINARY32', binary32, binary32, d(17014117331926443n, 22), '3.4028234663852886e38'],
+      ['BINARY32', d(34028230607370965n, 22), binary32, d(1n, 10), '3.4028234e38'],
+      ['BINARY64', binary64, binary64, binary64, '1.7976931348623157e308'],
+      ['BINARY64', negative(binary64), negative(binary64), binary64, '-1.7976931348623157e308'],
+      [
+        'BINARY64',
+        negative(binary64),
+        d(-17976931348623153n, 292),
+        binary64,
+        '-1.7976931348623157e308',
+      ],
+      ['BINARY64', negative(binary64), binary64, d(1n, 308), '1e308'],
+    ] as const)(
+      'and make a format of %s from %o to %o by %o, which reads %s',
+      (width, min, max, multipleOf, text) => {
+        const options = { width, min, max, multipleOf };
+        expect(numberOptionViolations(options)).toStrictEqual([]);
+        expect(floatFormat(options).read(text)).toBe(floatFormat({ width }).read(text));
+      },
+    );
+
+    // The bounds hold the greatest float of a sign alone, inclusive or exclusive from the float
+    // beside it. A step one under the point has its multiple there, and one at it or over it none.
+    it.each(
+      (['BINARY64', 'BINARY32'] as const).flatMap((width) =>
+        [false, true].flatMap((below) =>
+          [false, true].flatMap((exclusive) =>
+            [-1n, 0n, 1n].map((past) => [width, below, exclusive, past] as const),
+          ),
+        ),
+      ),
+    )(
+      'of %s, negative %s, exclusive %s, by a step %s from the point',
+      (width, below, exclusive, past) => {
+        const [float, ulp, point] =
+          width === 'BINARY64'
+            ? [Number.MAX_VALUE, 2 ** 971, (2n ** 54n - 1n) * 2n ** 970n]
+            : [Math.fround(3.4028234663852886e38), 2 ** 104, (2n ** 25n - 1n) * 2n ** 103n];
+        const beside = float - ulp;
+        const options = below
+          ? { width, min: -float, ...(exclusive ? { exclusiveMax: -beside } : { max: -float }) }
+          : { width, max: float, ...(exclusive ? { exclusiveMin: beside } : { min: float }) };
+        const found = numberOptionViolations({ ...options, multipleOf: d(point + past) });
+        if (past < 0n) {
+          expect(found).toStrictEqual([]);
+        } else {
+          expect(found).toMatchObject([{ rule: 'CONFLICT', option: 'multipleOf' }]);
+        }
+      },
+    );
+  });
+
   it('of a size bound its values, and are refused where a bound is outside it', () => {
     expect(numberOptionViolations({ size: { bits: 8, signed: false }, min: -1n })).toMatchObject([
       { rule: 'CONFLICT', option: 'min', other: 'size' },
