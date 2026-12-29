@@ -1480,7 +1480,7 @@ export const DIFFERENCES: Differences = Object.fromEntries(
 );
 
 /** The commit of the hub the figures of this adapter are of. */
-export const PIN = 'b055eb92c2dc0bf86545f21d1f64c78b7e22251a';
+export const PIN = '2d0f2c2eb0bfdc4a25a1a9d7f129d00ee0328af4';
 
 /** The names of the listing the README states in prose alone, each with where. */
 export const UNTABLED: Readonly<Record<string, string>> = {
