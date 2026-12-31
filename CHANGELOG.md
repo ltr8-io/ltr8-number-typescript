@@ -5,9 +5,8 @@ port; its patch is this port's own.
 
 ## 1.1.0 - YYYY-MM-DD
 
-Formats in place of the parser, for ltr8-io/ltr8-io-standards#99, as the Java port's are. Against
-1.0.0 it removes released names and changes released answers; it is not released, and no version
-is set for it.
+Formats in place of the parser, for ltr8-io/ltr8-io-standards#99. Against 1.0.0 it removes
+released names and changes released answers.
 
 What a caller of 1.0.0 loses:
 
@@ -17,8 +16,12 @@ What a caller of 1.0.0 loses:
   `...Refusal`, `violation` and `options`. The README's table, From 1.0, names the call that
   replaces each.
 - A grammar's `refusal`, `scanRefusal`, `rationalRefusal` and `complexRefusal`, and the types of
-  the refusal as data: `NumberRefusal`, `SyntaxRefusal`, `ConstraintRefusal`, `LimitRefusal` and
-  the rest. The errors carry the same.
+  the refusal as data: `NumberRefusal`, `NumberSyntaxRefusal`, `NumberConstraintRefusal` and
+  `NumberLimitRefusal`. The errors carry the same.
+- `ComplexForm`'s `imaginaryMagnitude` is declared optional, `imaginaryMagnitude?: string`, where
+  it was a `string`: of a real alone, `42` or `-3.14`, it is absent, as `imaginarySign` is. A
+  caller that types it as a `string`, as `const digits: string = form.imaginaryMagnitude`, checks
+  that it is present first, or writes `form.imaginaryMagnitude ?? '0'`.
 
 What it gains:
 
@@ -111,8 +114,8 @@ What changed:
   (ltr8-io/ltr8-number#95). Every other answer of the functions of a form and of a value is
   1.0.0's.
 - A refusal of a length carries its count, of a read and of a write.
-- The limit `RANGE` of a value below 0 under an unsigned read says `less than 0, the least the
-read holds`.
+- The limit `RANGE` of a value below 0 under an unsigned read says
+  `less than 0, the least the read holds`.
 
 ## 1.0.0 - 2026-12-17
 
