@@ -332,7 +332,8 @@ Each method of a refusal is read once, where the format is made, and called with
 object as `this`. A write's refusal is handed the text it spelt, never the value, and of a length
 the count alone. Every `limit` method, of a read and of a write, is handed the limit, its `bound`
 and last the `index` the `NumberLimitError` would hold: of `RANGE` the number's first character,
-counted from the start of the text as given, and of `EXPONENT`, which names no place, `undefined`. `INTEGER_READ_REFUSAL`, `FLOAT_WRITE_REFUSAL` and the rest are the library's own.
+counted from the start of the text as given, and of `EXPONENT`, which names no place, `undefined`.
+`INTEGER_READ_REFUSAL`, `FLOAT_WRITE_REFUSAL` and the rest are the library's own.
 
 ### How long a text may be
 

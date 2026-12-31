@@ -85,7 +85,9 @@ What it gains:
 - The `limit` method of `DecimalReadRefusal`, `DecimalWriteRefusal`, `ComplexReadRefusal` and
   `ComplexWriteRefusal` takes a last parameter, `index: number | undefined`, as the integer's read
   does: the index the `NumberLimitError` holds, which `EXPONENT` names none of, so `undefined`. A
-  caller's refusal takes the parameter (ltr8-io/ltr8-io-standards#118).
+  caller's refusal takes the parameter (ltr8-io/ltr8-io-standards#118). A caller's own `limit`
+  function of the old parameter list still compiles, since TypeScript takes a function of fewer
+  parameters; a caller that calls the library's refusal's `limit` itself passes the index.
 
 What changed:
 

@@ -263,12 +263,11 @@ Each is easy to break silently; the test that holds it is named.
   another way. A limit is one the hub's README lists under `## The limits`, `RANGE` of an integer
   and `EXPONENT` of a decimal, and carries its `bound` as a `bigint` and the case's index, which
   every `limit` method of a read and of a write is handed too, `undefined` where the limit names
-  no place (`format.test.ts`); a
-  constraint carries the `bound` and the `count` of a length, and the `bound` and `signed` of a
-  size. `NumberParserError` is the union and
-  `isNumberParserError` its guard (ltr8-io-standards `docs/limits.md`). `test/hub/number.test.ts`
-  holds the README's list to the port's limits, and the reader holds every case refused for one to
-  the limit kind (`kinds.test.ts`, `test/hub/number.test.ts`).
+  no place (`format.test.ts`); a constraint carries the `bound` and the `count` of a length, and
+  the `bound` and `signed` of a size. `NumberParserError` is the union and `isNumberParserError`
+  its guard (ltr8-io-standards `docs/limits.md`). `test/hub/number.test.ts` holds the README's list
+  to the port's limits, and the reader holds every case refused for one to the limit kind
+  (`kinds.test.ts`, `test/hub/number.test.ts`).
 - **Only the reads of the float format round**, `read` and `readHexFloat`, each to the nearest of
   its width, which past the greatest is an infinity. A format that reads no infinity, or one given
   `refuseOverflow`, refuses a finite text that rounds to one for the constraint `REFUSE_OVERFLOW`,

@@ -103,8 +103,8 @@ export interface DecimalReadRefusal {
     bound: DecimalBound,
   ): Error;
   /**
-   * The value's exponent is past decimal128's: `EXPONENT`, the end it is past, and the index the limit
-   * names, from the start of the text as given; `undefined`, since `EXPONENT` names no place.
+   * The value's exponent is past decimal128's: `EXPONENT`, the end it is past, and the index the
+   * limit names, from the start of the text as given; `undefined`, since `EXPONENT` names no place.
    */
   limit(
     text: string,
@@ -134,8 +134,8 @@ export interface DecimalWriteRefusal {
     bound: DecimalBound,
   ): Error;
   /**
-   * The value's exponent is past decimal128's: `EXPONENT`, the end it is past, and the index the limit
-   * names in the text handed; `undefined`, since `EXPONENT` names no place.
+   * The value's exponent is past decimal128's: `EXPONENT`, the end it is past, and the index the
+   * limit names in the text handed; `undefined`, since `EXPONENT` names no place.
    */
   limit(
     text: string,
