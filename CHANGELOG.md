@@ -66,6 +66,10 @@ What it gains:
   rest are the library's. A read's are handed the very text, its range, the format and why. A
   write's are handed the text it spelt, never the value, and of a length the count alone. Each
   method is read once where the format is made, and called with the caller's object as `this`.
+  The `limit` method of `DecimalReadRefusal`, `DecimalWriteRefusal`, `ComplexReadRefusal` and
+  `ComplexWriteRefusal` is handed last `index: number | undefined`, as the integer's read is handed
+  an index: the index the `NumberLimitError` holds, which `EXPONENT` names none of, so `undefined`
+  (ltr8-io/ltr8-io-standards#118).
 - An integer's `size`, `{ bits, signed }`, of ltr8-io/ltr8-number#84, refused as the constraint
   `SIZE`, with its bits as the `bound` and `signed`. A bound outside the size makes no format.
 - `allowLeadingZeros`, `refuseExponent`, `maxIntegerDigits`, `maxDecimalIntegerDigits` and
@@ -85,12 +89,6 @@ What it gains:
   `WIDTH`: what a write of a float throws where no text of its width spells the value.
 - The reasons `NAN` and `INFINITY`, and the limit `RANGE` of `readUint64`, with a bound of 0 or
   2^64 - 1.
-- The `limit` method of `DecimalReadRefusal`, `DecimalWriteRefusal`, `ComplexReadRefusal` and
-  `ComplexWriteRefusal` takes a last parameter, `index: number | undefined`, as the integer's read
-  does: the index the `NumberLimitError` holds, which `EXPONENT` names none of, so `undefined`. A
-  caller's refusal takes the parameter (ltr8-io/ltr8-io-standards#118). A caller's own `limit`
-  function of the old parameter list still compiles, since TypeScript takes a function of fewer
-  parameters; a caller that calls the library's refusal's `limit` itself passes the index.
 
 What changed:
 
