@@ -28,6 +28,7 @@ import {
   STANDARD_INTEGER_FORMAT,
   STANDARD_RATIONAL_FORMAT,
   type ComplexReadRefusal,
+  type ComplexWriteRefusal,
   type Decimal,
   type DecimalReadRefusal,
   type DecimalWriteRefusal,
@@ -119,6 +120,12 @@ const HANDING_FLOAT_WRITE: FloatWriteRefusal = {
 };
 
 const HANDING_COMPLEX_READ: ComplexReadRefusal = {
+  syntax: (...args) => new Handed(['syntax', ...args]),
+  length: (...args) => new Handed(['length', ...args]),
+  limit: (...args) => new Handed(['limit', ...args]),
+};
+
+const HANDING_COMPLEX_WRITE: ComplexWriteRefusal = {
   syntax: (...args) => new Handed(['syntax', ...args]),
   length: (...args) => new Handed(['length', ...args]),
   limit: (...args) => new Handed(['limit', ...args]),
@@ -784,7 +791,7 @@ describe('a refusal of the caller', () => {
     ]);
   });
 
-  it('of a decimal and a complex is handed the limit and its bound', () => {
+  it('of a decimal and a complex is handed the limit, its bound and no index', () => {
     const decimal = decimalFormat({ readRefusal: HANDING_DECIMAL_READ, min: d(0n) });
     expect(handed(() => decimal.read('1e6145'))).toStrictEqual([
       'limit',
@@ -794,6 +801,7 @@ describe('a refusal of the caller', () => {
       decimal,
       'EXPONENT',
       6144n,
+      undefined,
     ]);
     expect(handed(() => decimal.read('-1'))).toStrictEqual([
       'bound',
@@ -813,7 +821,96 @@ describe('a refusal of the caller', () => {
       complex,
       'EXPONENT',
       -6176n,
+      undefined,
     ]);
+  });
+
+  it("of a limit is handed the index the library's own error answers, whole and ranged", () => {
+    const integer = integerFormat({ readRefusal: HANDING_INTEGER_READ });
+    const decimal = decimalFormat({
+      readRefusal: HANDING_DECIMAL_READ,
+      writeRefusal: HANDING_DECIMAL_WRITE,
+    });
+    const complex = complexFormat({
+      readRefusal: HANDING_COMPLEX_READ,
+      writeRefusal: HANDING_COMPLEX_WRITE,
+    });
+    const own = {
+      integer: integerFormat(),
+      decimal: decimalFormat(),
+      complex: complexFormat(),
+    };
+    // Each pair is a caller's refusal and the library's own, asked the same: the index the hook is
+    // handed last, and the error's, absent where the limit names no place.
+    const pairs: readonly [string, () => unknown, () => unknown, number | undefined][] = [
+      [
+        'RANGE',
+        () => integer.readInt64('-99999999999999999999'),
+        () => own.integer.readInt64('-99999999999999999999'),
+        0,
+      ],
+      [
+        'RANGE ranged',
+        () => integer.readUint64('xx-1', 2),
+        () => own.integer.readUint64('xx-1', 2),
+        2,
+      ],
+      ['EXPONENT', () => decimal.read('1e6145'), () => own.decimal.read('1e6145'), undefined],
+      [
+        'EXPONENT ranged',
+        () => decimal.read('[1e-6177]', 1, 8),
+        () => own.decimal.read('[1e-6177]', 1, 8),
+        undefined,
+      ],
+      [
+        'EXPONENT written',
+        () => decimal.write(d(1n, 6145)),
+        () => own.decimal.write(d(1n, 6145)),
+        undefined,
+      ],
+      [
+        'EXPONENT of a text written',
+        () => decimal.writeString('1e6145'),
+        () => own.decimal.writeString('1e6145'),
+        undefined,
+      ],
+      [
+        'EXPONENT of a part',
+        () => complex.read('1+1e6145i'),
+        () => own.complex.read('1+1e6145i'),
+        undefined,
+      ],
+      [
+        'EXPONENT of a part ranged',
+        () => complex.read(' 1e-6177j', 1),
+        () => own.complex.read(' 1e-6177j', 1),
+        undefined,
+      ],
+      [
+        'EXPONENT of a part written',
+        () => complex.writeParts(d(1n, 6145), d(0n)),
+        () => own.complex.writeParts(d(1n, 6145), d(0n)),
+        undefined,
+      ],
+      [
+        'EXPONENT of a complex text written',
+        () => complex.writeString('1e-6177+1i'),
+        () => own.complex.writeString('1e-6177+1i'),
+        undefined,
+      ],
+    ];
+    for (const [name, caller, library, index] of pairs) {
+      const args = handed(caller);
+      expect(args[0], name).toBe('limit');
+      // A write's hook is handed six, and a read's eight: the index is always the last.
+      expect(args.length, name).toBe(name.includes('written') ? 6 : 8);
+      expect(args.at(-1), name).toBe(index);
+      const error = thrown(library);
+      expect(error, name).toBeInstanceOf(NumberLimitError);
+      expect((error as NumberLimitError).index, name).toBe(index);
+      expect('index' in (error as object), name).toBe(index !== undefined);
+      expect((error as NumberLimitError).bound, name).toBe(args.at(-2));
+    }
   });
 
   it('of a read is never called by a quiet read or a check', () => {
@@ -888,6 +985,7 @@ describe('a refusal of the caller', () => {
       scientific,
       'EXPONENT',
       6144n,
+      undefined,
     ]);
     const rational = rationalFormat({ writeRefusal: HANDING_RATIONAL_WRITE, maxLength: 3 });
     expect(handed(() => rational.writeParts(10n, 30n))).toStrictEqual([

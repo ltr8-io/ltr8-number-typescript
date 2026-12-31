@@ -102,7 +102,10 @@ export interface DecimalReadRefusal {
     constraint: NumberConstraint,
     bound: DecimalBound,
   ): Error;
-  /** The value's exponent is past decimal128's: `EXPONENT`, and the end it is past. */
+  /**
+   * The value's exponent is past decimal128's: `EXPONENT`, the end it is past, and the index the
+   * limit names, from the start of the text as given; `undefined`, since `EXPONENT` names no place.
+   */
   limit(
     text: string,
     from: number,
@@ -110,6 +113,7 @@ export interface DecimalReadRefusal {
     format: DecimalFormat,
     limit: NumberLimit,
     bound: bigint,
+    index: number | undefined,
   ): Error;
 }
 
@@ -129,8 +133,17 @@ export interface DecimalWriteRefusal {
     constraint: NumberConstraint,
     bound: DecimalBound,
   ): Error;
-  /** The value's exponent is past decimal128's. */
-  limit(text: string, format: DecimalFormat, limit: NumberLimit, bound: bigint): Error;
+  /**
+   * The value's exponent is past decimal128's: `EXPONENT`, the end it is past, and the index the
+   * limit names in the text handed; `undefined`, since `EXPONENT` names no place.
+   */
+  limit(
+    text: string,
+    format: DecimalFormat,
+    limit: NumberLimit,
+    bound: bigint,
+    index: number | undefined,
+  ): Error;
 }
 
 /**
@@ -212,7 +225,8 @@ export const DECIMAL_READ_REFUSAL: DecimalReadRefusal = Object.freeze({
     _format: DecimalFormat,
     limit: NumberLimit,
     bound: bigint,
-  ) => new NumberLimitError(limit, bound),
+    index: number | undefined,
+  ) => new NumberLimitError(limit, bound, index),
 });
 
 /** The library's write refusal of a decimal format: its own errors. */
@@ -223,8 +237,13 @@ export const DECIMAL_WRITE_REFUSAL: DecimalWriteRefusal = Object.freeze({
     new NumberConstraintError(constraint, bound, count),
   bound: (_text: string, _format: DecimalFormat, constraint: NumberConstraint) =>
     new NumberConstraintError(constraint),
-  limit: (_text: string, _format: DecimalFormat, limit: NumberLimit, bound: bigint) =>
-    new NumberLimitError(limit, bound),
+  limit: (
+    _text: string,
+    _format: DecimalFormat,
+    limit: NumberLimit,
+    bound: bigint,
+    index: number | undefined,
+  ) => new NumberLimitError(limit, bound, index),
 });
 
 const OPTIONS = Object.freeze([
@@ -326,7 +345,15 @@ export function decimalFormat(options: DecimalFormatOptions = {}): DecimalFormat
           fault.bound as DecimalBound,
         );
       case 'LIMIT':
-        return readRefusal.limit(text, from, to, format, fault.limit, fault.bound);
+        return readRefusal.limit(
+          text,
+          from,
+          to,
+          format,
+          fault.limit,
+          fault.bound,
+          fault.index === undefined ? undefined : fault.index + from,
+        );
       default:
         throw new Error('a decimal format refuses for no size and no constraint without a figure');
     }
@@ -341,7 +368,7 @@ export function decimalFormat(options: DecimalFormatOptions = {}): DecimalFormat
       case 'BOUND':
         return writeRefusal.bound(text, format, fault.constraint, fault.bound as DecimalBound);
       case 'LIMIT':
-        return writeRefusal.limit(text, format, fault.limit, fault.bound);
+        return writeRefusal.limit(text, format, fault.limit, fault.bound, fault.index);
       default:
         throw new Error('a decimal format refuses for no size and no constraint without a figure');
     }

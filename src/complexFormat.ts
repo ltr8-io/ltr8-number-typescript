@@ -64,7 +64,10 @@ export interface ComplexReadRefusal {
     count: number,
     bound: number,
   ): Error;
-  /** A part's exponent is past decimal128's: `EXPONENT`, and the end it is past. */
+  /**
+   * A part's exponent is past decimal128's: `EXPONENT`, the end it is past, and the index the limit
+   * names, from the start of the text as given; `undefined`, since `EXPONENT` names no place.
+   */
   limit(
     text: string,
     from: number,
@@ -72,6 +75,7 @@ export interface ComplexReadRefusal {
     format: ComplexFormat,
     limit: NumberLimit,
     bound: bigint,
+    index: number | undefined,
   ): Error;
 }
 
@@ -84,8 +88,17 @@ export interface ComplexWriteRefusal {
   syntax(text: string, format: ComplexFormat, reason: NumberSyntaxReason, index: number): Error;
   /** The text is of a length the format refuses: the option, its length and the bound. */
   length(format: ComplexFormat, constraint: LengthConstraint, count: number, bound: number): Error;
-  /** A part's exponent is past decimal128's. */
-  limit(text: string, format: ComplexFormat, limit: NumberLimit, bound: bigint): Error;
+  /**
+   * A part's exponent is past decimal128's: `EXPONENT`, the end it is past, and the index the limit
+   * names in the text handed; `undefined`, since `EXPONENT` names no place.
+   */
+  limit(
+    text: string,
+    format: ComplexFormat,
+    limit: NumberLimit,
+    bound: bigint,
+    index: number | undefined,
+  ): Error;
 }
 
 /**
@@ -179,7 +192,8 @@ export const COMPLEX_READ_REFUSAL: ComplexReadRefusal = Object.freeze({
     _format: ComplexFormat,
     limit: NumberLimit,
     bound: bigint,
-  ) => new NumberLimitError(limit, bound),
+    index: number | undefined,
+  ) => new NumberLimitError(limit, bound, index),
 });
 
 /** The library's write refusal of a complex format: its own errors. */
@@ -188,8 +202,13 @@ export const COMPLEX_WRITE_REFUSAL: ComplexWriteRefusal = Object.freeze({
     new NumberSyntaxError(reason, index),
   length: (_format: ComplexFormat, constraint: LengthConstraint, count: number, bound: number) =>
     new NumberConstraintError(constraint, bound, count),
-  limit: (_text: string, _format: ComplexFormat, limit: NumberLimit, bound: bigint) =>
-    new NumberLimitError(limit, bound),
+  limit: (
+    _text: string,
+    _format: ComplexFormat,
+    limit: NumberLimit,
+    bound: bigint,
+    index: number | undefined,
+  ) => new NumberLimitError(limit, bound, index),
 });
 
 const OPTIONS = Object.freeze([...GRAMMAR_OPTIONS, 'readRefusal', 'writeRefusal'] as const);
@@ -266,7 +285,15 @@ export function complexFormat(options: ComplexFormatOptions = {}): ComplexFormat
           fault.bound,
         );
       case 'LIMIT':
-        return readRefusal.limit(text, from, to, format, fault.limit, fault.bound);
+        return readRefusal.limit(
+          text,
+          from,
+          to,
+          format,
+          fault.limit,
+          fault.bound,
+          fault.index === undefined ? undefined : fault.index + from,
+        );
       default:
         throw new Error('a complex format refuses for no bound and no size');
     }
@@ -279,7 +306,7 @@ export function complexFormat(options: ComplexFormatOptions = {}): ComplexFormat
       case 'LENGTH':
         return writeRefusal.length(format, fault.constraint, counted(fault.count), fault.bound);
       case 'LIMIT':
-        return writeRefusal.limit(text, format, fault.limit, fault.bound);
+        return writeRefusal.limit(text, format, fault.limit, fault.bound, fault.index);
       default:
         throw new Error('a complex format refuses for no bound and no size');
     }
