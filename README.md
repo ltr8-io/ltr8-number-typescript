@@ -13,9 +13,8 @@ It is the TypeScript port of the ltr8-number project, one library in several lan
 is [ltr8-io/ltr8-number](https://github.com/ltr8-io/ltr8-number). The documentation of the ltr8
 libraries is published at https://ltr8.io.
 
-The current release is 1.0.0, on npm. What this branch holds is not released: the formats below
-replace 1.0's `numberParser`, and the [table](#from-10) says which call replaces each of its
-functions.
+The current release is 1.1.0, on npm. The formats below replace 1.0's `numberParser`, and the
+[table](#from-10) says which call replaces each of its functions.
 
 ```sh
 npm install @ltr8/number
