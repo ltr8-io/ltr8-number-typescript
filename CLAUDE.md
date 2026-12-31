@@ -261,7 +261,9 @@ Each is easy to break silently; the test that holds it is named.
 - **A refusal is one of three kinds**, by what its receiver must do: a `NumberSyntaxError` changes
   the text, a `NumberConstraintError` moves an option, and a `NumberLimitError` stores the value
   another way. A limit is one the hub's README lists under `## The limits`, `RANGE` of an integer
-  and `EXPONENT` of a decimal, and carries its `bound` as a `bigint` and the case's index; a
+  and `EXPONENT` of a decimal, and carries its `bound` as a `bigint` and the case's index, which
+  every `limit` method of a read and of a write is handed too, `undefined` where the limit names
+  no place (`format.test.ts`); a
   constraint carries the `bound` and the `count` of a length, and the `bound` and `signed` of a
   size. `NumberParserError` is the union and
   `isNumberParserError` its guard (ltr8-io-standards `docs/limits.md`). `test/hub/number.test.ts`

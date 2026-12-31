@@ -82,6 +82,10 @@ What it gains:
   `WIDTH`: what a write of a float throws where no text of its width spells the value.
 - The reasons `NAN` and `INFINITY`, and the limit `RANGE` of `readUint64`, with a bound of 0 or
   2^64 - 1.
+- The `limit` method of `DecimalReadRefusal`, `DecimalWriteRefusal`, `ComplexReadRefusal` and
+  `ComplexWriteRefusal` takes a last parameter, `index: number | undefined`, as the integer's read
+  does: the index the `NumberLimitError` holds, which `EXPONENT` names none of, so `undefined`. A
+  caller's refusal takes the parameter (ltr8-io/ltr8-io-standards#118).
 
 What changed:
 

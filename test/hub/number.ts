@@ -295,8 +295,8 @@ const DECIMAL_READ: DecimalReadRefusal = {
     read({ text, from, to, format }, 'constraint', constraint, { count, bound }),
   bound: (text, from, to, format, constraint) =>
     read({ text, from, to, format }, 'constraint', constraint),
-  limit: (text, from, to, format, limit, bound) =>
-    read({ text, from, to, format }, 'limit', limit, { bound }),
+  limit: (text, from, to, format, limit, bound, index) =>
+    read({ text, from, to, format }, 'limit', limit, { bound, index }),
 };
 
 const DECIMAL_WRITE: DecimalWriteRefusal = {
@@ -304,7 +304,7 @@ const DECIMAL_WRITE: DecimalWriteRefusal = {
   length: (format, constraint, count, bound) =>
     write(format, 'constraint', constraint, { count, bound }),
   bound: (_text, format, constraint) => write(format, 'constraint', constraint),
-  limit: (_text, format, limit, bound) => write(format, 'limit', limit, { bound }),
+  limit: (_text, format, limit, bound, index) => write(format, 'limit', limit, { bound, index }),
 };
 
 const FLOAT_READ: FloatReadRefusal = {
@@ -345,15 +345,15 @@ const COMPLEX_READ: ComplexReadRefusal = {
     read({ text, from, to, format }, 'syntax', reason, { index }),
   length: (text, from, to, format, constraint, count, bound) =>
     read({ text, from, to, format }, 'constraint', constraint, { count, bound }),
-  limit: (text, from, to, format, limit, bound) =>
-    read({ text, from, to, format }, 'limit', limit, { bound }),
+  limit: (text, from, to, format, limit, bound, index) =>
+    read({ text, from, to, format }, 'limit', limit, { bound, index }),
 };
 
 const COMPLEX_WRITE: ComplexWriteRefusal = {
   syntax: (_text, format, reason, index) => write(format, 'syntax', reason, { index }),
   length: (format, constraint, count, bound) =>
     write(format, 'constraint', constraint, { count, bound }),
-  limit: (_text, format, limit, bound) => write(format, 'limit', limit, { bound }),
+  limit: (_text, format, limit, bound, index) => write(format, 'limit', limit, { bound, index }),
 };
 
 /**
